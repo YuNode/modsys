@@ -34,3 +34,5 @@ coverage/
 .cache/
 .npm
 .eslintcache
+
+docs-design
