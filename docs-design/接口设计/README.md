@@ -33,6 +33,15 @@
 - 绑定 / waiting / 重绑规则、`interceptor:bound` / `interceptor:unbound` 事件
 - 实现映射（`aop.interceptor` 模块）、MVP 边界与已知限制
 
+### 4. [替换机制设计](./替换机制设计.md)
+
+服务 / Mod 的替换机制（换实现身份与契约），**可选扩展**。内容包括：
+
+- 先卸后载语义（幂等规则下「重载」≠ 重新 load）
+- 重组式替换：`IMod` 为纯数据，复制定义 + 换 `serviceImpl` + 同名替换
+- 单任务 API `ISysService.replaceMods`：窗口最小化、失败与可选回滚语义
+- 事件复用与可选 `mod:replaced` 汇总、实现映射、MVP 边界与非目标
+
 ## 相关文档
 
 - [设计总览](../readme.md)
