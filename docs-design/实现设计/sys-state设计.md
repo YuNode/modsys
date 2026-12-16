@@ -1,7 +1,7 @@
 
 # sys-state 设计
 
-> 归属：[实现设计](./README.md) · 上游：[模块划分方案](./模块划分方案.md)（§3 模块清单、§5 分层）、[使用细节设计](../接口设计/使用细节设计.md)
+> 归属：[实现设计](./README.md) · 上游：[模块划分方案](./模块划分方案.md)（§3 模块清单、§5 分层）、[使用细节设计](../接口设计/使用细节设计.md)、[拦截器设计](../接口设计/拦截器设计.md)
 > 范围：细化 `src/sys-state/` 的两个文件——`store.ts`（运行时状态的唯一事实源）与 `state-machine.ts`（状态迁移与聚合的纯计算）。不涉及时序编排、事件与 DI（分别在 `actions/shared` 与 `runtime-support`）。
 
 ## 1. 职责与边界
@@ -33,16 +33,32 @@ interface ServiceRecord {
   missing?: string[]
 }
 
+/**
+ * 拦截器状态（切面专用，独立于 ModStatus 六态）：
+ * - waiting：目标未加载 / 依赖未满足，等待绑定；不算失败、不拉低 Mod 聚合
+ * - active：已绑定到目标实例（handler 由 registry 侧持有，store 不存）
+ */
+type InterceptorState = 'waiting' | 'active'
+
+interface InterceptorRecord {
+  modName: string            // 切面 Mod
+  target: string             // 'interface:IXxx' 或 'mod:<modName>.<serviceTag>'
+  method: string | null      // null = 全方法模式
+  state: InterceptorState
+}
+
 interface ModRecord {
   name: string
   def: IMod
   state: ModStatus
-  services: Map<string, ServiceRecord>   // key = serviceTag
+  services: Map<string, ServiceRecord>          // key = serviceTag
+  interceptors: Map<string, InterceptorRecord>  // key = `${target}#${method ?? '*'}`
 }
 ```
 
 - 不保存依赖解析结果：依赖关系由 `graph` 按需解析，避免缓存与真实绑定不一致；如确需诊断快照，可另存只读副本，不参与判定。
 - `def` 必须保存，供 `Error` 重试与 `Pending` 自动激活时重建实例。
+- 拦截器的 `handler` 与 `{ raw, stack, proxy }` 三元结构由 `runtime-support/di/registry` 持有；store 只记 `waiting / active` 状态，不复制调用链（目标替换后重绑时由 registry 复用已实例化的 handler）。
 
 ## 3. store.ts
 
@@ -58,6 +74,8 @@ export interface SysStateStore {
   listServices(modName: string): ServiceRecord[]
   /** settle 扫描用：所有仍处 pending 的服务 */
   findPending(): ServiceRecord[]
+  /** settle 扫描用：所有 waiting 的拦截器（目标 / 依赖已就绪者将被绑定） */
+  findWaitingInterceptors(): InterceptorRecord[]
 
   // 写入（每次调用都是一次完整提交）
   registerMod(def: IMod): ModRecord                       // 建立 Unloaded 空壳
@@ -69,6 +87,9 @@ export interface SysStateStore {
   markServiceUnloaded(modName: string, tag: string): void
   markServiceCascaded(modName: string, tag: string, missing: string[]): void // Loaded -> pending（保留实例、active=false）
   dropServiceInstance(modName: string, tag: string): void  // 销毁 / 重建前清理实例引用
+  markInterceptorBound(modName: string, key: string): void   // waiting -> active（key = `${target}#${method ?? '*'}`）
+  removeInterceptor(modName: string, key: string): void      // 解绑 / 目标下线时移除记录
+  clearInterceptors(modName: string): void                   // 卸载时清空该 Mod 的全部拦截器记录
 }
 ```
 
@@ -79,8 +100,9 @@ export interface SysStateStore {
 1. `state === 'loaded'` ⇒ 必有 `instance` 且 `active === true`。
 2. `state === 'error' | 'pending'` ⇒ 不占用接口标签（标签由 registry 独立保证，store 不提供反向查询）。
 3. `state === 'unloaded'` ⇒ 无 `instance`。
-4. Mod 状态恒等于其全部服务状态的聚合（由 store 在写入时重算写回，外部不得直接写 `ModRecord.state`）。
-5. 服务集合为空 ⇒ Mod 状态为 `unloaded`。
+4. Mod 状态恒等于其**服务状态与拦截器状态**的聚合（拦截器 `active` / `waiting` 均视为已就绪、不降级；由 store 在写入时重算写回，外部不得直接写 `ModRecord.state`）。
+5. 服务与拦截器集合**均为空** ⇒ Mod 状态为 `unloaded`；纯切面 Mod（仅拦截器）据拦截器状态聚合，不会停在 `unloaded`。
+6. 拦截器 `waiting` 不是失败：waiting 记录不得使所属 Mod 转 `pending` / `error`（绑定失败才走切面 Mod 的失败路径）。
 
 ### 3.3 事务性与串行假设
 
@@ -112,6 +134,7 @@ export function assertTransition(from: ModStatus, to: ModStatus): void  // 非�
 
 - `loading` / `unloading` 期间不接受二次迁移：这由串行队列与用例层幂等判断保证，迁移表不再单列。
 - 服务级与 Mod 级共用本表；迁移的**对象**由调用方指定（某服务或整个 Mod），语义一致。
+- 拦截器的 `waiting ↔ active` 不在本表内：它是独立两态，变更经 store 写入方法（`markInterceptorBound` / `removeInterceptor`）完成，合法性内联校验（仅 waiting → active 单向；解绑即移除记录）。
 
 ### 4.2 聚合
 
@@ -127,14 +150,26 @@ const RANK: Record<ModStatus, number> = {
   error: 5,
 }
 
-export function aggregate(states: ModStatus[], liveCount: number): ModStatus {
+export interface AggregateInput {
+  serviceStates: ModStatus[]
+  interceptorStates: InterceptorState[]
+}
+
+export function aggregate(input: AggregateInput): ModStatus {
+  const { serviceStates, interceptorStates } = input
+  const liveCount = serviceStates.length + interceptorStates.length
   if (liveCount === 0) return 'unloaded'
+  // 拦截器 active / waiting 均视为已就绪（waiting 不降级），等价按 loaded 参与聚合
+  const states: ModStatus[] = [
+    ...serviceStates,
+    ...interceptorStates.map(() => 'loaded' as ModStatus),
+  ]
   return states.reduce((a, b) => (RANK[b] > RANK[a] ? b : a))
 }
 ```
 
-- 「全部服务 `Loaded` 才是 `Loaded`」等价于取最大值：只要有一个服务处于更高优先级状态，聚合即为该状态。
-- `liveCount` 表示当前存活（曾登记）的服务数；为 0 时返回 `unloaded`。
+- 「全部服务 `Loaded` 且全部拦截器 `active` / `waiting` 才是 `Loaded`」等价于取最大值：任一服务处于更高优先级状态，聚合即为该状态；拦截器两种状态都不拉低结果。
+- `liveCount` 为存活的服务数 + 拦截器数；为 0（既无服务也无拦截器）时返回 `unloaded`，由此纯切面 Mod 不会停在 `unloaded`。
 
 ## 5. 协作流程示例（store 视角）
 
@@ -143,6 +178,7 @@ export function aggregate(states: ModStatus[], liveCount: number): ModStatus {
 3. **级联 Pending**：`markServiceCascaded(rec, missing)`：状态转 `pending`、`active=false`、**保留 instance**；同时由 registry 释放标签、引擎广播 `mod:pending`（按 Mod 去重）。
 4. **自动激活**：`findPending()` 筛出候选 → 引擎先 `dropServiceInstance`（销毁旧实例、广播 `service:unloaded`）→ `beginServiceLoad` 重走加载时序。
 5. **幂等**：用例层在入队后先查状态——`loaded` / `loading` / `unloading` 直接返回，不调用任何写入；`error` / `pending` / `unloaded` 才进入加载。
+6. **切面 Mod**：`registerMod(def)` 顺带把 `def.interceptors` 登记为 `waiting` → 引擎绑定成功后 `markInterceptorBound`（→ `active`）；目标被卸 / 替换时 `removeInterceptor`，目标重载后经 settle 重绑；卸载时 `clearInterceptors`。纯切面 Mod 全程无服务写入，聚合完全由拦截器状态决定。
 
 ## 6. 边界决策
 
@@ -155,6 +191,7 @@ export function aggregate(states: ModStatus[], liveCount: number): ModStatus {
 | 幂等判断的位置 | 用例层（`actions/load-mods` / `actions/unload-mods`）；store 只保证写入合法 |
 | 写入原子性 | 校验 + 应用 + 聚合一次完成，失败不落半态 |
 | 并发控制 | 单线程串行，无锁、无 generation |
+| 拦截器状态模型 | 独立两态 `waiting` / `active`，不复用 `ModStatus`；handler 与拦截栈归 registry，store 只存状态 |
 
 ## 7. 测试要点
 
@@ -163,3 +200,5 @@ export function aggregate(states: ModStatus[], liveCount: number): ModStatus {
 - 不变量校验：构造违规状态应抛错（如 `loaded` 无实例）。
 - 级联 Pending：保留实例且 `active=false`；恢复时先清理实例再重加载。
 - 幂等：`loaded` / `loading` / `unloading` 状态下重复 load 不产生写入。
+- 纯切面 Mod：无服务、仅拦截器时聚合为 `loaded`（`active` / `waiting` 均不降级）。
+- 拦截器状态：`waiting → active` 单向合法；解绑移除记录；绑定失败仍走切面 Mod 的 `error` 路径（store 不引入新失败态）。
