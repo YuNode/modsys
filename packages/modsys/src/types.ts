@@ -1,0 +1,293 @@
+/**
+ * 对外类型的唯一事实来源。
+ *
+ * 包入口（src/index.ts）只以 `export type` 形式再导出本文件的全部类型，
+ * 运行期唯一值导出为 runSys。本文件零运行时依赖（仅 ModStatus 枚举与少量类型）。
+ */
+
+/* ============================== 服务与 Mod 定义 ============================== */
+
+/**
+ * 所有服务实例的基础类型。
+ *
+ * 服务实现可以是类实例化后的 object，也可以是一个函数（函数在 TS 中同样满足 object 约束），
+ * 因此统一以 object 作为基础类型，对两种形态不做区分。
+ */
+export type IService = object
+
+/** 类形式的服务构造器：options 由容器按 dependencies 组装，字段名 = 别名或 serviceTag */
+export type IServiceConstructor<S extends IService, Opts = any> = new (options: Opts) => S
+
+/**
+ * 工厂形式的服务实现。
+ *
+ * 允许异步返回：容器在实例化时会 await 工厂结果，因此连接数据库、
+ * 读取远程配置等异步初始化可以直接放在工厂中进行。
+ */
+export type IServiceFactoryFn<S extends IService, Opts = any> = (options: Opts) => S | Promise<S>
+
+/** 服务实现：类或工厂函数 */
+export type IServiceImpl<S extends IService, Opts = any> =
+  | IServiceConstructor<S, Opts>
+  | IServiceFactoryFn<S, Opts>
+
+/**
+ * 接口契约标签，约定以 'I' 开头（如 'IEmailService'）。
+ * 作为依赖引用时写作 `<alias>=interface:${InterfaceTag}`（必须带别名）。
+ */
+export type InterfaceTag = `I${string}`
+
+/** 服务标识；裸用表示 Mod 内引用（见 IServiceDef.dependencies） */
+export type ServiceTag = string
+
+/**
+ * 依赖引用描述：`<alias>=<ref>`，ref 为接口引用 / 跨 Mod 引用 / Mod 内 tag。
+ * 合法形式与解析顺序见 IServiceDef.dependencies 及《使用细节设计》的「DI机制」。
+ */
+export type DependencyDesc = string
+
+/** 服务定义：标识、实现、依赖、接口契约与可见性 */
+export interface IServiceDef<S extends IService = IService, Opts = any> {
+  /** 服务唯一标识（Mod 内唯一） */
+  serviceTag: ServiceTag
+  /** 服务实现：类或工厂函数；Opts 决定其 options 入参的形状 */
+  serviceImpl: IServiceImpl<S, Opts>
+  /**
+   * 依赖的其他服务列表，三种引用格式（显式前缀，无歧义）：
+   * - 接口引用：'<alias>=interface:IXxxService'（**必须带别名**，从接口注册表查找实现）
+   * - 跨 Mod 引用：'mod:<modName>.<serviceTag>'（默认字段名为 <serviceTag>，可 '<alias>=' 覆盖）
+   * - Mod 内引用：'<serviceTag>'（默认字段名为 <serviceTag>，可 '<alias>=' 覆盖；不得含 '.'）
+   * `<alias>=` 指定的字段名即注入到 options 的键名；未写别名时取引用末段的 serviceTag。
+   */
+  dependencies?: DependencyDesc[]
+  /**
+   * 服务实现的接口契约标签。
+   * 填写后可被任意 Mod 通过接口引用注入，并隐含 serviceScope: 'public'。
+   * 标签的唯一性、占用 / 释放与冲突预检时序见《使用细节设计》的「DI机制」。
+   */
+  serviceInterfaceTag?: InterfaceTag
+  /**
+   * 可见性，默认 'private'。
+   * - private：仅本 Mod 内可被引用（裸 tag / 同 Mod）
+   * - public：可被跨 Mod 引用（mod:xxx）与接口引用
+   * 声明 serviceInterfaceTag 即隐含 public；跨 Mod / 接口引用指向 private 服务时加载期报错。
+   * 同时显式声明 `serviceScope: 'private'` 与 `serviceInterfaceTag` 视为冲突，加载期报错（不设静默覆盖）。
+   */
+  serviceScope?: 'private' | 'public'
+}
+
+/**
+ * Mod 生命周期钩子：可选实现，只覆写关心的回调即可；由容器在固定时机直接调用，非 service。
+ * 钩子的调用时机与抛错语义见《使用细节设计》的「生命周期钩子时序」。
+ */
+export interface IModLifecycle {
+  onModLoading?: (mod: IMod) => void
+  onModLoaded?: (mod: IMod, instancedServices: Record<string, IInstanceService>) => void
+  onModError?: (mod: IMod, error: any) => void
+  onModUnloading?: (mod: IMod) => void
+  onModUnloaded?: (mod: IMod, instancedServices: Record<string, IInstanceService>) => void
+}
+
+/**
+ * 单次拦截调用的上下文。target 为物理实例，禁止缓存（目标可能被替换）。
+ */
+export interface InterceptorContext<TTarget extends object = IService> {
+  /** 目标所属 Mod 名 */
+  modName: string
+  /** 目标服务标识 */
+  serviceTag: string
+  /** 被调用的方法名 */
+  method: string
+  /** 本次调用入参（只读语义，改写请通过 next(args)） */
+  args: unknown[]
+  /** 目标物理实例；禁止缓存（目标可能被替换） */
+  target: TTarget
+  timestamp: number
+}
+
+/**
+ * 拦截器中间件：await next() 继续链路（可改写结果）；不调用 next 即短路；next(args) 改写入参。
+ */
+export type InterceptorHandler<TTarget extends object = IService> = (
+  ctx: InterceptorContext<TTarget>,
+  next: (args?: unknown[]) => Promise<unknown>,
+) => Promise<unknown>
+
+/**
+ * 中间件工厂。options 由容器按 dependencies 组装；允许异步（绑定时 await 工厂结果）。
+ */
+export type InterceptorHandlerFactory<TTarget extends object = IService, Opts = any> =
+  (options: Opts) => InterceptorHandler<TTarget> | Promise<InterceptorHandler<TTarget>>
+
+/** 拦截器定义，声明在 IMod.interceptors 上 */
+export interface IInterceptorDef<TTarget extends object = IService, Opts = any> {
+  /**
+   * 目标服务。只接受两种显式形式：
+   * - 接口标签：'interface:IOrderService'
+   * - 跨 Mod 引用：'mod:order.order'
+   * 不接受裸 tag（无定位能力）；格式非法在加载期报错。
+   */
+  target: string
+  /** 目标方法名；省略表示拦截该服务的全部方法 */
+  method?: string
+  /** 依赖声明，语义与 IServiceDef.dependencies 完全一致（三种引用、别名规则、加载期校验） */
+  dependencies?: DependencyDesc[]
+  /** 中间件工厂：容器在绑定时按 dependencies 组装 options 并调用一次，得到实际执行的中间件 */
+  handler: InterceptorHandlerFactory<TTarget, Opts>
+}
+
+/**
+ * Mod 定义。
+ */
+export interface IMod {
+  /** Mod 名称（全局唯一；'runtime' 为内置保留名，由框架自动前置加载且不可卸载，承载 ISysService / IEventService） */
+  name: string
+  /** 服务定义列表 */
+  serviceDefs: IServiceDef[]
+  /**
+   * 生命周期钩子（可选）。
+   * Mod 级元数据，非 service：由容器在固定时机直接调用，
+   * 不参与依赖注入、不可被其他服务依赖、不随 service 替换而迁移。
+   */
+  lifecycle?: IModLifecycle
+  /**
+   * 本 Mod 声明的拦截器（可选）。不注册 serviceInterfaceTag、不进 DI 解析，
+   * 仅作用于「已解析实例的调用路径」；启停复用 loadMods / unloadMods。详见《拦截器设计》。
+   */
+  interceptors?: IInterceptorDef[]
+  /** 预留：Mod 级附加元数据，框架当前不解释，供宿主 / 工具读取 */
+  metadata?: Record<string, any>
+}
+
+/** 服务实例包装：随 'mod:loaded' 等事件广播 */
+export interface IInstanceService {
+  serviceTag: string
+  service: IService
+}
+
+/** Mod 状态枚举 */
+export enum ModStatus {
+  Unloaded = 'unloaded',
+  /** defer 模式或依赖被卸 / 级联下线，依赖未满足、等待激活 */
+  Pending = 'pending',
+  Loading = 'loading',
+  Loaded = 'loaded',
+  Error = 'error',
+  Unloading = 'unloading',
+}
+
+/* ============================== 运行时服务契约 ============================== */
+
+/** `loadMods` 选项 */
+export interface ILoadModsOptions {
+  /**
+   * 默认 false：允许结果中存在 Pending（依赖暂未满足，稍后自动激活），Promise 仍 resolve。
+   * true：不允许残留 Pending（缺失 / 环均视为失败），否则 reject `SysErrorPayload`。
+   */
+  strict?: boolean
+}
+
+/** `replaceMods` 选项 */
+export interface IReplaceModsOptions {
+  /**
+   * 默认 false：阶段二失败时不恢复旧实现，直接 reject `SysErrorPayload`。
+   * true：在本任务内重新装载旧批（旧实例已销毁，是按定义重建，非状态恢复）。
+   */
+  rollbackOnFailure?: boolean
+  /** 透传 loadMods 的 strict：true 时新批残留 Pending 即视为失败 */
+  strict?: boolean
+}
+
+/** `sys:error` 的 payload；`ISysService.loadMods` 失败时 reject 的也是它 */
+export type SysErrorPayload = ModEventMap['sys:error']
+
+/** 单个 Mod 的失败条目，用于 sys:error 汇总 */
+export interface ModErrorEntry {
+  modName: string
+  mod: IMod
+  error: any
+}
+
+export interface ISysService {
+  /**
+   * 动态加载 Mod。禁止在 service 实例化（工厂执行）期间调用，请在事件回调中使用。
+   * 全部成功时 resolve；存在失败时 reject，reject 值为 `SysErrorPayload`（与 `sys:error` 同款）。
+   * 循环依赖检测与 Pending 处理见 `ILoadModsOptions.strict`；重复调用的状态语义见《使用细节设计》的「串行执行与并发调用」。
+   */
+  loadMods(mods: IMod[], opts?: ILoadModsOptions): Promise<void>
+  /**
+   * 动态卸载 Mod。禁止在 service 实例化（工厂执行）期间调用，请在事件回调中使用。
+   * 全部成功时 resolve；存在失败时 reject，reject 值为 `SysErrorPayload`（与 `sys:error` 同款）。
+   * 卸载 `runtime` 属非法请求，按失败处理。
+   * 多 Mod 卸载按传入顺序处理，调用方需自行保证顺序（建议先卸依赖方）。
+   */
+  unloadMods(mods: IMod[]): Promise<void>
+  /**
+   * 串行替换：单任务内先 unload(oldMods) 再 loadMods(newMods, { strict })，内部顺序强制。
+   * 禁止在 service 实例化期间调用。失败语义见 IReplaceModsOptions；reject 值为 `SysErrorPayload`。
+   * 两阶段之间不执行 settle 扫描，任务彻底结束后统一执行一次。
+   */
+  replaceMods(oldMods: IMod[], newMods: IMod[], opts?: IReplaceModsOptions): Promise<void>
+}
+
+/**
+ * 事件总线。
+ *
+ * **事件契约**：事件名与 payload 的对应关系由 `ModEventMap` 唯一定义，接口据此做强类型约束——
+ * 事件名拼写错误、payload 缺字段 / 字段拼错都会在编译期报错；listener 的 `payload` 自动推断为对应类型。
+ * 需要自定义事件时，通过 declaration merging 向 `ModEventMap` 追加条目（见该接口注释），
+ * 不要在调用侧把事件名 / payload 放宽为 `string` / `any`。
+ *
+ * `emit` 为**等待型**：按注册顺序触发全部 listener，并等待所有异步 listener 执行完毕
+ * （无异步 listener 时同步完成、返回 void；否则返回 Promise）。
+ * listener 抛错 / reject **不影响容器运行**（容器记录后忽略），因此业务监听不会改变 Mod 的成败。
+ */
+export interface IEventService {
+  on<K extends keyof ModEventMap>(event: K, listener: (payload: ModEventMap[K]) => void | Promise<void>): () => void
+  once<K extends keyof ModEventMap>(event: K, listener: (payload: ModEventMap[K]) => void | Promise<void>): () => void
+  off<K extends keyof ModEventMap>(event: K, listener: (payload: ModEventMap[K]) => void | Promise<void>): void
+  /** 等待型：见上方接口注释；已知事件的 payload 一律必填 */
+  emit<K extends keyof ModEventMap>(event: K, payload: ModEventMap[K]): void | Promise<void>
+  clear(event?: keyof ModEventMap): void
+  listenerCount(event: keyof ModEventMap): number
+}
+
+/* ============================== 事件契约表 ============================== */
+
+/**
+ * 事件契约表：事件名 → payload 类型的唯一事实来源，供 `IEventService` 做强类型约束。
+ *
+ * 自定义事件（可选）：通过 declaration merging 追加条目，不要在调用侧把 payload 写成 `any`：
+ * ```ts
+ * declare module "modsys" {
+ *   interface ModEventMap {
+ *     'custom:tick': { value: number; timestamp: number }
+ *   }
+ * }
+ * ```
+ */
+export interface ModEventMap {
+  /** missing：未满足项 / 级联下线致因，元素形如 '<modName>.<serviceTag>' 或接口标签 */
+  'mod:pending': { modName: string; missing: string[]; timestamp: number }
+  /** 某 Mod 通过入口判定、开始实例化前广播（与 mod:unloading 对偶） */
+  'mod:loading': { modName: string; mod: IMod; timestamp: number }
+  'mod:loaded': { mod: IMod; instancedServices: Record<string, IInstanceService>; timestamp: number }
+  'mod:error': { modName: string; mod: IMod; error: any; timestamp: number }
+  'mod:unloading': { modName: string; mod: IMod; timestamp: number }
+  'mod:unloaded': { modName: string; timestamp: number }
+  'service:loaded': { modName: string; serviceTag: string; service: IService; timestamp: number }
+  'service:unloaded': { modName: string; serviceTag: string; service: IService; timestamp: number }
+  /** 拦截器绑定成功（可选扩展）；method 为 null 表示全方法模式。详见《拦截器设计》 */
+  'interceptor:bound': { modName: string; target: string; method: string | null; timestamp: number }
+  /** 拦截器解绑（切面卸载 / 目标下线）；字段同上。详见《拦截器设计》 */
+  'interceptor:unbound': { modName: string; target: string; method: string | null; timestamp: number }
+  /** 可选（MVP 可延后）：一次 replaceMods 完成的汇总事件。详见《替换机制设计》 */
+  'mod:replaced': { replaced: Array<{ from: IMod; to: IMod }>; timestamp: number }
+  /** runSys(mods) 执行完成且全部 Mod（含 `runtime`）加载成功 */
+  'sys:ready': { timestamp: number }
+  /**
+   * runSys(mods) 本批存在失败时 emit（与 sys:ready 互斥，恰好一次）。
+   * fail-fast：errors 长度 ≤ 1；aborted 列出因中止而未尝试加载的 mod 名。
+   */
+  'sys:error': { errors: ModErrorEntry[]; aborted?: string[]; timestamp: number }
+}

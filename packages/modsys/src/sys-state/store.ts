@@ -1,0 +1,311 @@
+/**
+ * sys-state.store：运行时状态的唯一事实源（single source of truth）。
+ *
+ * - 保存所有 Mod / 服务的状态与实例引用、拦截器记录（waiting / active）；
+ * - 只被上层（actions.shared 及用例）单向读写，不反向依赖 actions / events / runtime-support；
+ * - 每次写入 = 迁移校验 → 应用变更 → 重算所属 Mod 聚合，一次完成（基于完全串行假设，无锁）。
+ */
+
+import type { IMod, IService, ModStatus } from '../types.js'
+import { ModStatus as MS } from '../types.js'
+import { aggregate, assertTransition, canTransition, type InterceptorState } from './state-machine.js'
+
+export interface ServiceRecord {
+  modName: string
+  serviceTag: string
+  state: ModStatus
+  /** 仅在 loaded 或级联 pending（保留旧实例）时存在 */
+  instance?: IService
+  /** 是否在对外供给：级联 pending 时为 false（保留实例但停止供给） */
+  active: boolean
+  /** state === 'error' 时的失败原因 */
+  error?: unknown
+  /** state === 'pending' 时最近一次的缺失项，供 mod:pending 使用 */
+  missing?: string[]
+}
+
+export interface InterceptorRecord {
+  modName: string
+  target: string
+  method: string | null
+  state: InterceptorState
+}
+
+export interface ModRecord {
+  name: string
+  def: IMod
+  state: ModStatus
+  services: Map<string, ServiceRecord>
+  interceptors: Map<string, InterceptorRecord> // key = `${target}#${method ?? '*'}`
+  /** 钩子失败等 Mod 级失败的强制标记；重新加载开始时清除 */
+  forcedError?: unknown
+}
+
+export function interceptorKeyOf(target: string, method: string | null): string {
+  return `${target}#${method ?? '*'}`
+}
+
+export class SysStateStore {
+  private mods = new Map<string, ModRecord>()
+
+  /* ------------------------------ 查询 ------------------------------ */
+
+  hasMod(name: string): boolean {
+    return this.mods.has(name)
+  }
+
+  getMod(name: string): ModRecord | undefined {
+    return this.mods.get(name)
+  }
+
+  listMods(): ModRecord[] {
+    return [...this.mods.values()]
+  }
+
+  getService(modName: string, tag: string): ServiceRecord | undefined {
+    return this.mods.get(modName)?.services.get(tag)
+  }
+
+  listServices(modName: string): ServiceRecord[] {
+    const rec = this.mods.get(modName)
+    return rec ? [...rec.services.values()] : []
+  }
+
+  /** settle 扫描用：所有仍处 pending 的服务 */
+  findPending(): ServiceRecord[] {
+    const result: ServiceRecord[] = []
+    for (const mod of this.mods.values()) {
+      for (const svc of mod.services.values()) {
+        if (svc.state === MS.Pending) result.push(svc)
+      }
+    }
+    return result
+  }
+
+  /** settle 扫描用：所有 waiting 的拦截器 */
+  findWaitingInterceptors(): Array<InterceptorRecord & { key: string }> {
+    const result: Array<InterceptorRecord & { key: string }> = []
+    for (const mod of this.mods.values()) {
+      for (const [key, ic] of mod.interceptors) {
+        if (ic.state === 'waiting') result.push({ ...ic, key })
+      }
+    }
+    return result
+  }
+
+  /* ------------------------------ 写入 ------------------------------ */
+
+  /** 建立 Unloaded 空壳（含拦截器登记为 waiting） */
+  registerMod(def: IMod): ModRecord {
+    if (!def.name || def.name.includes('.')) {
+      throw new Error(`[modsys] invalid mod name "${def.name}": must be non-empty and must not contain "."`)
+    }
+    const existing = this.mods.get(def.name)
+    if (existing && existing.state !== MS.Unloaded) {
+      throw new Error(`[modsys] mod "${def.name}" is already registered (state: ${existing.state})`)
+    }
+    const services = new Map<string, ServiceRecord>()
+    for (const sd of def.serviceDefs) {
+      if (services.has(sd.serviceTag)) {
+        throw new Error(`[modsys] duplicate serviceTag "${sd.serviceTag}" in mod "${def.name}"`)
+      }
+      services.set(sd.serviceTag, {
+        modName: def.name,
+        serviceTag: sd.serviceTag,
+        state: MS.Unloaded,
+        active: false,
+      })
+    }
+    const interceptors = new Map<string, InterceptorRecord>()
+    for (const idef of def.interceptors ?? []) {
+      const key = interceptorKeyOf(idef.target, idef.method ?? null)
+      interceptors.set(key, {
+        modName: def.name,
+        target: idef.target,
+        method: idef.method ?? null,
+        state: 'waiting',
+      })
+    }
+    const rec: ModRecord = { name: def.name, def, state: MS.Unloaded, services, interceptors }
+    this.mods.set(def.name, rec)
+    this.recompute(rec)
+    return rec
+  }
+
+  /** 彻底移除（仅允许 Unloaded 状态） */
+  unregisterMod(name: string): void {
+    const rec = this.mods.get(name)
+    if (!rec) return
+    if (rec.state !== MS.Unloaded) {
+      throw new Error(`[modsys] cannot unregister mod "${name}": state is ${rec.state}, only "unloaded" can be removed`)
+    }
+    this.mods.delete(name)
+  }
+
+  beginServiceLoad(modName: string, tag: string): void {
+    const rec = this.requireMod(modName)
+    const svc = this.requireService(rec, tag)
+    if (svc.state === MS.Loading || svc.state === MS.Unloading) {
+      throw new Error(`[modsys] service "${modName}.${tag}" is busy (${svc.state})`)
+    }
+    // 重新加载：清除上一次的 Mod 级失败标记
+    rec.forcedError = undefined
+    this.applyService(svc, MS.Loading, { active: false, missing: undefined, error: undefined, instance: undefined })
+  }
+
+  /** 回滚专用：Unloading 且仍有实例 → 恢复 Loaded 并继续供给（内部扩展边） */
+  restoreServiceLoaded(modName: string, tag: string): void {
+    const rec = this.requireMod(modName)
+    const svc = this.requireService(rec, tag)
+    if (svc.state !== MS.Unloading || !svc.instance) {
+      throw new Error(
+        `[modsys] cannot restore "${modName}.${tag}": state=${svc.state}, hasInstance=${!!svc.instance}`,
+      )
+    }
+    svc.state = MS.Loaded
+    svc.active = true
+    svc.error = undefined
+    svc.missing = undefined
+    this.recompute(rec)
+  }
+
+  markServiceLoaded(modName: string, tag: string, instance: IService): void {
+    const rec = this.requireMod(modName)
+    const svc = this.requireService(rec, tag)
+    this.applyService(svc, MS.Loaded, { instance, active: true })
+    if (!svc.instance || !svc.active) {
+      throw new Error(`[modsys] invariant violated: loaded service "${modName}.${tag}" must have an active instance`)
+    }
+  }
+
+  markServiceError(modName: string, tag: string, error: unknown): void {
+    const rec = this.requireMod(modName)
+    const svc = this.requireService(rec, tag)
+    this.applyService(svc, MS.Error, { error, active: false })
+  }
+
+  beginServiceUnload(modName: string, tag: string): void {
+    const rec = this.requireMod(modName)
+    const svc = this.requireService(rec, tag)
+    if (svc.state === MS.Unloading || svc.state === MS.Unloaded) {
+      throw new Error(`[modsys] service "${modName}.${tag}" cannot unload from ${svc.state}`)
+    }
+    // 内部扩展：Loaded / Pending / Error 均可进入 Unloading（清理残留实例）
+    svc.state = MS.Unloading
+    this.recompute(rec)
+  }
+
+  markServiceUnloaded(modName: string, tag: string): void {
+    const rec = this.requireMod(modName)
+    const svc = this.requireService(rec, tag)
+    this.applyService(svc, MS.Unloaded, { instance: undefined, active: false, error: undefined, missing: undefined })
+  }
+
+  /** 初始 Pending（入口判定未满足，无实例）；已处 Pending 时仅刷新 missing（settle 重入幂等） */
+  markServicePending(modName: string, tag: string, missing: string[]): void {
+    const rec = this.requireMod(modName)
+    const svc = this.requireService(rec, tag)
+    if (svc.state === MS.Pending) {
+      svc.missing = missing
+      return
+    }
+    this.applyService(svc, MS.Pending, { missing, instance: undefined, active: false, error: undefined })
+  }
+
+  /** 级联 Pending（Loaded → Pending：保留实例、active=false） */
+  markServiceCascaded(modName: string, tag: string, missing: string[]): void {
+    const rec = this.requireMod(modName)
+    const svc = this.requireService(rec, tag)
+    if (svc.state !== MS.Loaded) {
+      throw new Error(
+        `[modsys] cascading requires state "loaded", but "${modName}.${tag}" is ${svc.state}`,
+      )
+    }
+    svc.state = MS.Pending
+    svc.active = false
+    svc.missing = missing
+    this.recompute(rec)
+  }
+
+  /** 销毁 / 重建前清理实例引用 */
+  dropServiceInstance(modName: string, tag: string): void {
+    const rec = this.requireMod(modName)
+    const svc = this.requireService(rec, tag)
+    svc.instance = undefined
+  }
+
+  markInterceptorBound(modName: string, key: string): void {
+    const rec = this.requireMod(modName)
+    const ic = rec.interceptors.get(key)
+    if (!ic) throw new Error(`[modsys] interceptor "${key}" not found in mod "${modName}"`)
+    if (ic.state !== 'waiting') {
+      throw new Error(`[modsys] interceptor "${key}" of mod "${modName}" cannot bind from ${ic.state}`)
+    }
+    ic.state = 'active'
+    this.recompute(rec)
+  }
+
+  /** 目标下线：绑定暂时失效，记录回退为 waiting（handler 由 registry 保留，重绑时复用） */
+  resetInterceptorWaiting(modName: string, key: string): void {
+    const rec = this.requireMod(modName)
+    const ic = rec.interceptors.get(key)
+    if (!ic) return
+    if (ic.state !== 'active') return
+    ic.state = 'waiting'
+    this.recompute(rec)
+  }
+
+  removeInterceptor(modName: string, key: string): void {
+    const rec = this.requireMod(modName)
+    rec.interceptors.delete(key)
+    this.recompute(rec)
+  }
+
+  clearInterceptors(modName: string): void {
+    const rec = this.requireMod(modName)
+    rec.interceptors.clear()
+    this.recompute(rec)
+  }
+
+  /** Mod 级失败（钩子抛错等）：强制聚合为 error，直至下次 beginServiceLoad 清除 */
+  markModError(modName: string, error: unknown): void {
+    const rec = this.requireMod(modName)
+    rec.forcedError = error
+    rec.state = MS.Error
+  }
+
+  /* ------------------------------ 内部 ------------------------------ */
+
+  private requireMod(name: string): ModRecord {
+    const rec = this.mods.get(name)
+    if (!rec) throw new Error(`[modsys] mod "${name}" is not registered`)
+    return rec
+  }
+
+  private requireService(rec: ModRecord, tag: string): ServiceRecord {
+    const svc = rec.services.get(tag)
+    if (!svc) throw new Error(`[modsys] service "${rec.name}.${tag}" is not defined`)
+    return svc
+  }
+
+  private applyService(
+    svc: ServiceRecord,
+    to: ModStatus,
+    patch: Partial<Pick<ServiceRecord, 'instance' | 'active' | 'error' | 'missing'>>,
+  ): void {
+    const from = svc.state
+    if (!canTransition(from, to)) {
+      throw new Error(`[modsys] illegal status transition for service "${svc.modName}.${svc.serviceTag}": ${from} -> ${to}`)
+    }
+    svc.state = to
+    Object.assign(svc, patch)
+    this.recompute(this.requireMod(svc.modName))
+  }
+
+  /** Mod 状态恒等于服务 + 拦截器状态的聚合（forcedError 优先），禁止外部直写 */
+  private recompute(rec: ModRecord): void {
+    const serviceStates = [...rec.services.values()].map((s) => s.state)
+    const interceptorStates = [...rec.interceptors.values()].map((i) => i.state)
+    rec.state = rec.forcedError !== undefined ? MS.Error : aggregate({ serviceStates, interceptorStates })
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "modsys",
+  "version": "0.1.0",
+  "description": "模块化、依赖注入框架：所有功能由 Mod 组成，系统能力（ISysService / IEventService）也由内置 runtime Mod 以 service 形式提供",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "engines": {
+    "node": ">=26.0.0",
+    "npm": ">=9.0.0"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^5.6.0"
+  }
+}
