@@ -85,7 +85,8 @@ export interface SysStateStore {
   markServiceError(modName: string, tag: string, error: unknown): void
   beginServiceUnload(modName: string, tag: string): void   // -> unloading
   markServiceUnloaded(modName: string, tag: string): void
-  markServiceCascaded(modName: string, tag: string, missing: string[]): void // Loaded -> pending（保留实例、active=false）
+  markServicePending(modName: string, tag: string, missing: string[]): void   // 初始 pending（入口判定未满足，无实例）
+  markServiceCascaded(modName: string, tag: string, missing: string[]): void    // Loaded -> pending（保留实例、active=false）
   dropServiceInstance(modName: string, tag: string): void  // 销毁 / 重建前清理实例引用
   markInterceptorBound(modName: string, key: string): void   // waiting -> active（key = `${target}#${method ?? '*'}`）
   removeInterceptor(modName: string, key: string): void      // 解绑 / 目标下线时移除记录
@@ -98,7 +99,7 @@ export interface SysStateStore {
 每次写入后由 store 强制校验，违反即抛错且**不留下半态**：
 
 1. `state === 'loaded'` ⇒ 必有 `instance` 且 `active === true`。
-2. `state === 'error' | 'pending'` ⇒ 不占用接口标签（标签由 registry 独立保证，store 不提供反向查询）。
+2. `state === 'error' | 'pending'` ⇒ 不占用接口标签（标签由 registry 独立保证，store 不提供反向查询）。`pending` 分两类：初始 pending（`markServicePending`，无 `instance`）与级联 pending（`markServiceCascaded`，保留 `instance`、`active=false`）。
 3. `state === 'unloaded'` ⇒ 无 `instance`。
 4. Mod 状态恒等于其**服务状态与拦截器状态**的聚合（拦截器 `active` / `waiting` 均视为已就绪、不降级；由 store 在写入时重算写回，外部不得直接写 `ModRecord.state`）。
 5. 服务与拦截器集合**均为空** ⇒ Mod 状态为 `unloaded`；纯切面 Mod（仅拦截器）据拦截器状态聚合，不会停在 `unloaded`。
@@ -179,6 +180,7 @@ export function aggregate(input: AggregateInput): ModStatus {
 4. **自动激活**：`findPending()` 筛出候选 → 引擎先 `dropServiceInstance`（销毁旧实例、广播 `service:unloaded`）→ `beginServiceLoad` 重走加载时序。
 5. **幂等**：用例层在入队后先查状态——`loaded` / `loading` / `unloading` 直接返回，不调用任何写入；`error` / `pending` / `unloaded` 才进入加载。
 6. **切面 Mod**：`registerMod(def)` 顺带把 `def.interceptors` 登记为 `waiting` → 引擎绑定成功后 `markInterceptorBound`（→ `active`）；目标被卸 / 替换时 `removeInterceptor`，目标重载后经 settle 重绑；卸载时 `clearInterceptors`。纯切面 Mod 全程无服务写入，聚合完全由拦截器状态决定。
+7. **初始 Pending**：入口判定未满足 → `markServicePending(mod, tag, missing)`（无实例）→ Mod 聚合 `pending` 并发 `mod:pending`；依赖满足后由 settle 走 `beginServiceLoad` 重走加载时序。
 
 ## 6. 边界决策
 
