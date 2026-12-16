@@ -12,7 +12,7 @@
     "clean": "rm -rf node_modules packages/*/node_modules"
   },
   "engines": {
-    "node": ">=18.0.0",
+    "node": ">=26.0.0",
     "npm": ">=9.0.0"
   }
 }
