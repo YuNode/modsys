@@ -97,14 +97,20 @@ export function createServiceProxy(raw: IService, opts: ServiceProxyOptions): IS
 
   const base = () => ({ modName, serviceTag, target: raw, timestamp: now() })
 
-  const buildMethodRunner = (method: string) => {
+  /**
+   * 构造「以属性调用」的链路。
+   * - 对象形态：全方法（method=null）与指定 method 的拦截器都参与；
+   * - 函数形态：null-method 表示拦「调用本身」，只作用于 apply 陷阱，不参与属性调用
+   *   （挂载属性的裸访问 / 调用只经指定 method 的拦截器，见《拦截器设计》）。
+   */
+  const buildMethodRunner = (method: string, includeFullMethod: boolean) => {
     let runner = cache.get(method)
     if (!runner) {
       // 以方法属性被调用：实参需先聚合为数组（否则首个实参会被误当 args 数组）
       runner = (...args: unknown[]) =>
         composeChain(
           { ...base(), method },
-          getHandlers().filter((h) => h.method === null || h.method === method),
+          getHandlers().filter((h) => (includeFullMethod ? h.method === null || h.method === method : h.method === method)),
           (finalArgs) => Reflect.apply(Reflect.get(raw, method, raw) as (...a: unknown[]) => unknown, raw, finalArgs),
         )(args)
       cache.set(method, runner)
@@ -128,7 +134,7 @@ export function createServiceProxy(raw: IService, opts: ServiceProxyOptions): IS
         if (typeof prop !== 'string') return Reflect.get(fnTarget, prop, fnTarget)
         const handlers = getHandlers().filter((h) => h.method === prop)
         if (handlers.length === 0) return Reflect.get(fnTarget, prop, fnTarget)
-        return buildMethodRunner(prop)
+        return buildMethodRunner(prop, false)
       },
     }) as unknown as IService
   }
@@ -138,7 +144,7 @@ export function createServiceProxy(raw: IService, opts: ServiceProxyOptions): IS
       if (typeof prop !== 'string') return Reflect.get(raw, prop, raw)
       const hit = getHandlers().some((h) => h.method === null || h.method === prop)
       if (!hit) return Reflect.get(raw, prop, raw)
-      return buildMethodRunner(prop)
+      return buildMethodRunner(prop, true)
     },
   })
 }

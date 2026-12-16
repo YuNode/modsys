@@ -20,12 +20,14 @@ import { createReplaceModsUseCase } from '../replace-mods/index.js'
 import { assembleRuntimeMod } from '../../builtin-mods/runtime/index.js'
 import { makeErrorEntry, makeSysErrorPayload } from '../../utils/errors.js'
 import { now } from '../../utils/clock.js'
+import { createQueue } from '../../utils/queue.js'
 
 export function runSys(mods: IMod[]): void {
   const bus = createEventBus()
   const registry = new Registry()
   const store = new SysStateStore()
-  const ctx: SharedContext = { bus, registry, store }
+  // 三个用例共用一条串行链：loadMods / unloadMods / replaceMods 互斥且完全串行
+  const ctx: SharedContext = { bus, registry, store, queue: createQueue() }
 
   const loadMods = createLoadModsUseCase(ctx)
   const unloadMods = createUnloadModsUseCase(ctx)

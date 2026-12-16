@@ -29,11 +29,18 @@ import { SysStateStore, interceptorKeyOf, type ModRecord } from '../../sys-state
 import { callModErrorHook, callModHook } from './lifecycle.js'
 import { now } from '../../utils/clock.js'
 import { makeErrorEntry } from '../../utils/errors.js'
+import type { SerialQueue } from '../../utils/queue.js'
 
 export interface SharedContext {
   bus: IEventService
   registry: Registry
   store: SysStateStore
+  /**
+   * 用例层共用的串行队列：loadMods / unloadMods / replaceMods 必须互斥且完全串行
+   * （《使用细节设计》「串行执行与并发调用」、替换机制契约条目 7）。
+   * 未显式提供时各用例退化为独立队列（仅推荐在隔离测试中使用）。
+   */
+  queue?: SerialQueue
 }
 
 export interface BatchResult {
@@ -121,8 +128,9 @@ export class SharedEngine {
    * 单 Mod 加载时序（①-⑩，不含 settle）。
    * 返回 'loaded' | 'pending'；失败（校验 / 钩子 / 实例化 / 拦截器绑定）时完成回滚后抛错。
    */
-  private async loadMod(def: IMod): Promise<'loaded' | 'pending'> {
+  private async loadMod(def: IMod, opts?: { announcePending?: boolean }): Promise<'loaded' | 'pending'> {
     const name = def.name
+    const announcePending = opts?.announcePending !== false
     if (!this.ctx.store.hasMod(name)) this.ctx.store.registerMod(def)
     let failedTag: string | undefined
     try {
@@ -133,7 +141,10 @@ export class SharedEngine {
       const missing = this.collectMissingDeps(def.serviceDefs.flatMap((sd) => sd.dependencies ?? []))
       if (missing.length > 0) {
         for (const sd of def.serviceDefs) this.ctx.store.markServicePending(name, sd.serviceTag, missing)
-        await this.emit('mod:pending', { modName: name, missing, timestamp: now() })
+        // settle 重试不重复广播：只有入口判定（首次转 Pending）才发 mod:pending
+        if (announcePending) {
+          await this.emit('mod:pending', { modName: name, missing, timestamp: now() })
+        }
         return 'pending'
       }
 
@@ -188,6 +199,8 @@ export class SharedEngine {
     if (rec) {
       const loadedTags = [...rec.services.values()].filter((s) => s.state === MS.Loaded).map((s) => s.serviceTag)
       for (const tag of [...loadedTags].reverse()) {
+        // Loaded -> Unloading -> Unloaded；destroyServiceInstance 内部完成后续迁移与事件
+        this.ctx.store.beginServiceUnload(name, tag)
         await this.destroyServiceInstance(name, tag)
       }
     }
@@ -276,8 +289,10 @@ export class SharedEngine {
     await this.emit('mod:unloading', { modName: name, mod: def, timestamp: now() })
 
     // ③′ 拦截器解绑（本 Mod 声明的切面随卸载失效；弹栈即时生效）
-    for (const [key, ic] of [...rec.interceptors.entries()]) {
-      this.ctx.registry.popBinding(bindingKeyOf(name, ic.target, ic.method))
+    const icEntries = [...rec.interceptors.entries()]
+    for (let idx = 0; idx < icEntries.length; idx++) {
+      const [key, ic] = icEntries[idx]
+      this.ctx.registry.popBinding(ic.bindingKey ?? bindingKeyOf(name, ic.target, ic.method, idx))
       this.ctx.store.removeInterceptor(name, key)
       await this.emit('interceptor:unbound', {
         modName: name,
@@ -375,20 +390,33 @@ export class SharedEngine {
     if (!rec) return 'pending'
     const hasPending = [...rec.services.values()].some((s) => s.state === MS.Pending)
     if (!hasPending) return 'loaded'
+    // 依赖仍未满足：保留级联 Pending 旧实例，等待供给方上线后再「先销毁、后重建」
+    const missing = this.collectMissingDeps(rec.def.serviceDefs.flatMap((sd) => sd.dependencies ?? []))
+    if (missing.length > 0) {
+      for (const svc of rec.services.values()) {
+        if (svc.state === MS.Pending) this.ctx.store.markServicePending(rec.name, svc.serviceTag, missing)
+      }
+      return 'pending'
+    }
     for (const svc of rec.services.values()) {
       if (svc.state === MS.Pending && svc.instance) {
         await this.destroyServiceInstance(modName, svc.serviceTag)
       }
     }
-    return this.loadMod(rec.def)
+    return this.loadMod(rec.def, { announcePending: false })
   }
 
   /** settle 用：全局扫描 waiting 拦截器并绑定（失败归属切面 Mod：转 Error + mod:error） */
   async settleBindWaitingInterceptors(): Promise<ModErrorEntry[]> {
     const failures: ModErrorEntry[] = []
     for (const rec of this.ctx.store.findWaitingInterceptors()) {
+      const modRec = this.ctx.store.getMod(rec.modName)
+      // 记录登记序 == def.interceptors 声明序（registerMod 按序插入）
+      const seq = modRec ? [...modRec.interceptors.keys()].indexOf(rec.key) : -1
+      const idef = seq >= 0 ? modRec?.def.interceptors?.[seq] : undefined
+      if (!modRec || !idef) continue
       try {
-        await this.bindOneInterceptor(rec.modName, rec.key, rec.target, rec.method)
+        await this.bindOneInterceptor(rec.modName, rec.key, idef, seq)
       } catch (e) {
         const modRec = this.ctx.store.getMod(rec.modName)
         const def = modRec?.def ?? ({ name: rec.modName, serviceDefs: [] } as IMod)
@@ -570,11 +598,12 @@ export class SharedEngine {
     if (!rec) return
     const bound: string[] = []
     try {
-      for (const idef of def.interceptors ?? []) {
-        const key = interceptorKeyOf(idef.target, idef.method ?? null)
+      for (let i = 0; i < (def.interceptors ?? []).length; i++) {
+        const idef = def.interceptors![i]
+        const key = interceptorKeyOf(idef.target, idef.method ?? null, i)
         const ic = rec.interceptors.get(key)
         if (!ic || ic.state !== 'waiting') continue
-        const bk = await this.bindOneInterceptor(def.name, key, idef.target, idef.method ?? null)
+        const bk = await this.bindOneInterceptor(def.name, key, idef, i)
         if (bk) bound.push(bk)
       }
     } catch (e) {
@@ -582,10 +611,7 @@ export class SharedEngine {
         const binding = this.ctx.registry.getBinding(bk)
         this.ctx.registry.popBinding(bk)
         if (binding) {
-          this.ctx.store.resetInterceptorWaiting(
-            binding.aspectModName,
-            interceptorKeyOf(binding.target, binding.method),
-          )
+          this.ctx.store.resetInterceptorWaiting(binding.aspectModName, binding.interceptorKey)
         }
       }
       throw e
@@ -595,18 +621,19 @@ export class SharedEngine {
   /**
    * 绑定单个 waiting 拦截器；未就绪（目标未加载 / 依赖未满足）返回 null 保持 waiting。
    * 成功返回 bindingKey；失败抛错（归属切面 Mod）。
+   * seq = 该拦截器在切面 interceptors 中的声明序（同 target/method 的多条声明按序叠加，键唯一）。
    */
   private async bindOneInterceptor(
     modName: string,
     key: string,
-    target: string,
-    method: string | null,
+    idef: IInterceptorDef,
+    seq: number,
   ): Promise<string | null> {
     const rec = this.ctx.store.getMod(modName)
     const ic = rec?.interceptors.get(key)
     if (!rec || !ic || ic.state !== 'waiting') return null
-    const idef = rec.def.interceptors?.find((i) => interceptorKeyOf(i.target, i.method ?? null) === key)
-    if (!idef) return null
+    const target = idef.target
+    const method = idef.method ?? null
 
     // 目标就绪检查
     const parsedTarget = parseInterceptorTarget(target)
@@ -627,23 +654,31 @@ export class SharedEngine {
       }
     }
 
-    // 组装 options → 调用工厂（可 await）
-    const options = buildOptions(idef.dependencies, this.makeResolver(modName))
-    enterInstantiation(modName)
-    let produced: unknown
-    try {
-      produced = idef.handler(options)
-    } catch (e) {
-      leaveInstantiation()
-      throw e
-    }
+    const bk = bindingKeyOf(modName, target, method, seq)
+    // handler 复用：目标被卸 / 替换后重绑时，沿用已实例化的 handler，仅更换包装对象
+    // （binding 记录在目标下线时保留于 registry，切面卸载才释放）
+    const existing = this.ctx.registry.getBinding(bk)
     let handler: unknown
-    if (isThenable(produced)) {
-      leaveInstantiation()
-      handler = await produced
+    if (existing) {
+      handler = existing.handler
     } else {
-      leaveInstantiation()
-      handler = produced
+      // 组装 options → 调用工厂（可 await）；工厂只调用一次
+      const options = buildOptions(idef.dependencies, this.makeResolver(modName))
+      enterInstantiation(modName)
+      let produced: unknown
+      try {
+        produced = idef.handler(options)
+      } catch (e) {
+        leaveInstantiation()
+        throw e
+      }
+      if (isThenable(produced)) {
+        leaveInstantiation()
+        handler = await produced
+      } else {
+        leaveInstantiation()
+        handler = produced
+      }
     }
     if (typeof handler !== 'function') {
       throw new Error(
@@ -651,16 +686,16 @@ export class SharedEngine {
       )
     }
 
-    const bk = bindingKeyOf(modName, target, method)
     this.ctx.registry.pushBinding({
       bindingKey: bk,
       aspectModName: modName,
       target,
       targetKey: targetEntry.key,
       method,
+      interceptorKey: key,
       handler: handler as any,
     })
-    this.ctx.store.markInterceptorBound(modName, key)
+    this.ctx.store.markInterceptorBound(modName, key, bk)
     await this.emit('interceptor:bound', { modName, target, method, timestamp: now() })
     return bk
   }
@@ -720,7 +755,7 @@ export class SharedEngine {
     const key = serviceKey(modName, tag)
     const affected = this.ctx.registry.removeInstance(key)
     for (const b of affected) {
-      this.ctx.store.resetInterceptorWaiting(b.aspectModName, bindingKeyOf(b.aspectModName, b.target, b.method))
+      this.ctx.store.resetInterceptorWaiting(b.aspectModName, b.interceptorKey)
       await this.emit('interceptor:unbound', {
         modName: b.aspectModName,
         target: b.target,
@@ -728,13 +763,24 @@ export class SharedEngine {
         timestamp: now(),
       })
     }
-    const proxy = this.ctx.store.getService(modName, tag)?.instance
+    const svc = this.ctx.store.getService(modName, tag)
+    const proxy = svc?.instance
     await this.emit('service:unloaded', {
       modName,
       serviceTag: tag,
       service: (proxy ?? {}) as IService,
       timestamp: now(),
     })
+    if (!svc) return
+    if (svc.state === MS.Pending) {
+      // 级联 Pending 旧实例：内部扩展边清理（Pending 无合法迁移到 Unloaded）
+      this.ctx.store.discardPendingInstance(modName, tag)
+      return
+    }
+    if (svc.state !== MS.Unloading && svc.state !== MS.Unloaded) {
+      // 加载回滚路径：Loaded / Loading / Error 统一先入 Unloading，保证迁移合法
+      this.ctx.store.beginServiceUnload(modName, tag)
+    }
     this.ctx.store.dropServiceInstance(modName, tag)
     this.ctx.store.markServiceUnloaded(modName, tag)
   }

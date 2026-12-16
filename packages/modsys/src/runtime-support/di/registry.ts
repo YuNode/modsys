@@ -13,9 +13,13 @@ export function serviceKey(modName: string, serviceTag: string): string {
   return `${modName}.${serviceTag}`
 }
 
-/** 拦截绑定键：全局唯一且稳定 */
-export function bindingKeyOf(aspectModName: string, target: string, method: string | null): string {
-  return `${aspectModName}|${target}|${method ?? '*'}`
+/**
+ * 拦截绑定键：全局唯一且稳定。
+ * seq = 该拦截器在切面 `interceptors` 数组中的声明序：同一切面允许声明多个
+ * 同 target / method 的拦截器（按声明序叠加），故键必须含声明序。
+ */
+export function bindingKeyOf(aspectModName: string, target: string, method: string | null, seq = 0): string {
+  return `${aspectModName}|${target}|${method ?? '*'}|${seq}`
 }
 
 export interface AliveServiceEntry {
@@ -39,6 +43,8 @@ export interface BindingRecord {
   target: string
   targetKey: string
   method: string | null
+  /** store 侧拦截器记录键（interceptorKeyOf）；目标下线重置 waiting 时定位用 */
+  interceptorKey: string
   handler: InterceptorHandler<any>
 }
 

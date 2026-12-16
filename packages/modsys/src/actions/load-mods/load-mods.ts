@@ -27,7 +27,8 @@ export type LoadModsUseCase = (mods: IMod[], opts?: ILoadModsOptions) => Promise
 
 export function createLoadModsUseCase(ctx: SharedContext): LoadModsUseCase {
   const engine = new SharedEngine(ctx)
-  const queue = createQueue()
+  // 与 unload / replace 用例共用同一串行链，保证跨 API 完全串行
+  const queue = ctx.queue ?? createQueue()
 
   return (mods: IMod[], opts?: ILoadModsOptions): Promise<LoadBatchOutcome> => {
     assertCallableContext()

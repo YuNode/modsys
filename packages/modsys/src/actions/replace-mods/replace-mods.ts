@@ -31,7 +31,8 @@ export type ReplaceModsUseCase = (
 
 export function createReplaceModsUseCase(ctx: SharedContext): ReplaceModsUseCase {
   const engine = new SharedEngine(ctx)
-  const queue = createQueue()
+  // 与 load / unload 用例共用同一串行链：替换任务不被其它调用穿插
+  const queue = ctx.queue ?? createQueue()
 
   return (oldMods: IMod[], newMods: IMod[], opts?: IReplaceModsOptions): Promise<ReplaceBatchOutcome> => {
     if (isInsideInstantiation()) {

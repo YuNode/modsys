@@ -20,7 +20,8 @@ export type UnloadModsUseCase = (mods: IMod[]) => Promise<UnloadBatchOutcome>
 
 export function createUnloadModsUseCase(ctx: SharedContext): UnloadModsUseCase {
   const engine = new SharedEngine(ctx)
-  const queue = createQueue()
+  // 与 load / replace 用例共用同一串行链，保证跨 API 完全串行
+  const queue = ctx.queue ?? createQueue()
 
   return (mods: IMod[]): Promise<UnloadBatchOutcome> => {
     if (isInsideInstantiation()) {

@@ -29,6 +29,8 @@ export interface InterceptorRecord {
   target: string
   method: string | null
   state: InterceptorState
+  /** 绑定成功后写入的 registry bindingKey（供卸载弹栈定位） */
+  bindingKey?: string
 }
 
 export interface ModRecord {
@@ -36,13 +38,16 @@ export interface ModRecord {
   def: IMod
   state: ModStatus
   services: Map<string, ServiceRecord>
-  interceptors: Map<string, InterceptorRecord> // key = `${target}#${method ?? '*'}`
+  interceptors: Map<string, InterceptorRecord> // key = interceptorKeyOf(target, method, seq)
   /** 钩子失败等 Mod 级失败的强制标记；重新加载开始时清除 */
   forcedError?: unknown
 }
 
-export function interceptorKeyOf(target: string, method: string | null): string {
-  return `${target}#${method ?? '*'}`
+/**
+ * 拦截器记录键：含声明序 seq（同一切面允许同 target / method 的多条声明按序叠加）。
+ */
+export function interceptorKeyOf(target: string, method: string | null, seq = 0): string {
+  return `${target}#${method ?? '*'}@${seq}`
 }
 
 export class SysStateStore {
@@ -82,10 +87,15 @@ export class SysStateStore {
     return result
   }
 
-  /** settle 扫描用：所有 waiting 的拦截器 */
+  /**
+   * settle 扫描用：所有 waiting 的拦截器。
+   * 处于 Error 的 Mod 不参与扫描：其残留的 waiting 记录来自失败的绑定，
+   * 重试只会重复失败（失败切面不得被 settle「复活」）。
+   */
   findWaitingInterceptors(): Array<InterceptorRecord & { key: string }> {
     const result: Array<InterceptorRecord & { key: string }> = []
     for (const mod of this.mods.values()) {
+      if (mod.state === MS.Error) continue
       for (const [key, ic] of mod.interceptors) {
         if (ic.state === 'waiting') result.push({ ...ic, key })
       }
@@ -117,8 +127,9 @@ export class SysStateStore {
       })
     }
     const interceptors = new Map<string, InterceptorRecord>()
-    for (const idef of def.interceptors ?? []) {
-      const key = interceptorKeyOf(idef.target, idef.method ?? null)
+    for (let i = 0; i < (def.interceptors ?? []).length; i++) {
+      const idef = def.interceptors![i]
+      const key = interceptorKeyOf(idef.target, idef.method ?? null, i)
       interceptors.set(key, {
         modName: def.name,
         target: idef.target,
@@ -234,7 +245,26 @@ export class SysStateStore {
     svc.instance = undefined
   }
 
-  markInterceptorBound(modName: string, key: string): void {
+  /**
+   * 激活前清理「级联 Pending」旧实例（内部扩展边：Pending -> Unloaded）。
+   * Pending 无合法迁移到 Unloaded，且此路径只丢弃不对外供给的旧实例，不走 beginServiceUnload。
+   */
+  discardPendingInstance(modName: string, tag: string): void {
+    const rec = this.requireMod(modName)
+    const svc = this.requireService(rec, tag)
+    if (svc.state !== MS.Pending) {
+      throw new Error(
+        `[modsys] discard requires state "pending", but "${modName}.${tag}" is ${svc.state}`,
+      )
+    }
+    svc.instance = undefined
+    svc.active = false
+    svc.missing = undefined
+    svc.state = MS.Unloaded
+    this.recompute(rec)
+  }
+
+  markInterceptorBound(modName: string, key: string, bindingKey?: string): void {
     const rec = this.requireMod(modName)
     const ic = rec.interceptors.get(key)
     if (!ic) throw new Error(`[modsys] interceptor "${key}" not found in mod "${modName}"`)
@@ -242,6 +272,7 @@ export class SysStateStore {
       throw new Error(`[modsys] interceptor "${key}" of mod "${modName}" cannot bind from ${ic.state}`)
     }
     ic.state = 'active'
+    if (bindingKey) ic.bindingKey = bindingKey
     this.recompute(rec)
   }
 
