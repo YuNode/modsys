@@ -11,10 +11,11 @@
 对外契约与上手指南，**建议先读**。内容包括：
 
 - 导出实例 `runSys` 与终态事件契约
-- 导出类型：`IMod` / `IServiceDef` / `ModStatus` / `IEventService` / `ModEventMap` 等
+- 导出类型：`IMod`（含 `interceptors`）/ `IServiceDef` / `ModStatus` / `IInterceptorDef` / `IReplaceModsOptions` / `IEventService` / `ModEventMap` 等
 - 基本使用：服务定义、依赖注入的三种引用形式、函数形态服务、失败感知
 - 推荐代码风格、命名约定与文件组织
 - 内置 `runtime` Mod：`ISysService` / `IEventService`
+- 可选扩展用法：拦截器（切面 Mod）与 `replaceMods` 替换（详见下文 3 / 4）
 
 ### 2. [使用细节设计](./使用细节设计.md)
 
