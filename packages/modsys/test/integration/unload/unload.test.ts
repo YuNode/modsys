@@ -147,6 +147,38 @@ describe('integration/unload：级联 Pending 与恢复', () => {
     assert.equal(recorder.names().filter((n) => n === 'mod:pending').length, 1)
   })
 
+  it('外部 mod: 引用引发级联：按 Mod 去重广播一次 mod:pending，missing 为 <mod>.<tag>', async () => {
+    const h = createHarness()
+    // 被卸 Mod 含两个服务：m2 以 local 依赖 m1（种子侧），供 736-739 的收集语义参照
+    const m = makeMod({
+      name: 'm',
+      serviceDefs: [
+        makeServiceDef({ serviceTag: 'm1', serviceImpl: EchoService, serviceInterfaceTag: 'IM1' }),
+        makeServiceDef({ serviceTag: 'm2', serviceImpl: EchoService, dependencies: ['m1'] }),
+      ],
+    })
+    const k = makeMod({
+      name: 'k',
+      serviceDefs: [makeServiceDef({ serviceTag: 'k1', serviceImpl: EchoService, dependencies: ['x=mod:m.m1'] })],
+    })
+    await h.loadMods([m, k])
+
+    const recorder = recordEvents(h.bus)
+    const outcome = await h.unloadMods([m])
+    assert.deepEqual(outcome.succeeded, ['m'])
+
+    const pendings = recorder.timeline.filter(
+      (t): t is { type: 'event'; name: string; payload: any } => t.type === 'event' && t.name === 'mod:pending',
+    )
+    assert.equal(pendings.length, 1, '仅 k 级联且按 Mod 去重一次')
+    assert.equal(pendings[0].payload.modName, 'k')
+    assert.deepEqual(pendings[0].payload.missing, ['m.m1'])
+
+    const names = recorder.names()
+    assert.ok(names.indexOf('mod:pending') < names.indexOf('mod:unloading'), '先级联 Pending 后销毁被卸 Mod')
+    assert.deepEqual(names.slice(-3), ['service:unloaded', 'service:unloaded', 'mod:unloaded'], '被卸 Mod 两服务逆序销毁')
+  })
+
   it('恢复：新实现上线后 settle 激活依赖方——先销毁旧实例再重建并重占标签', async () => {
     const h = createHarness()
     await h.loadMods([provider('auth', 'v1'), consumer()])

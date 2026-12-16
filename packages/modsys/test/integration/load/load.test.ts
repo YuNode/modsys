@@ -290,6 +290,30 @@ describe('integration/load：DI 校验、冲突预检与重入防护', () => {
     assert.equal(payload.errors[0].modName, 'order', '失败归属引用方')
   })
 
+  it('跨 Mod 引用（mod:<mod>.<tag>）注入成功：options 为提供方实例且可调用', async () => {
+    const { h } = scenario()
+    await h.loadMods([tokenMod()])
+
+    let injected = ''
+    const order = makeMod({
+      name: 'order',
+      serviceDefs: [
+        makeServiceDef({
+          serviceTag: 'svc',
+          serviceImpl: class {
+            constructor(options: { t: { who(): string } }) {
+              injected = options.t.who()
+            }
+          },
+          dependencies: ['t=mod:auth.token'],
+        }),
+      ],
+    })
+    const outcome = await h.loadMods([order])
+    assert.deepEqual(outcome.succeeded, ['order'])
+    assert.equal(injected, 'v1', 'mod: 引用解析到提供方实例并按别名注入')
+  })
+
   it("serviceScope 'private' 与 serviceInterfaceTag 并存：归属本 Mod 的加载期报错", async () => {
     const { h } = scenario()
     const bad = makeMod({

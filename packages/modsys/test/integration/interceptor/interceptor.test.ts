@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
-import type { IInterceptorDef, IMod, IService } from '../../../src/types.js'
+import type { IInterceptorDef, IMod, IService, InterceptorHandler } from '../../../src/types.js'
 import { createHarness, type Harness } from '../../helpers/harness.js'
-import { recordEvents, type Recorder } from '../../helpers/timeline.js'
+import { payloadOf, recordEvents, type Recorder } from '../../helpers/timeline.js'
 import { installSequenceClock, uninstallClock } from '../../helpers/clock.js'
 import { makeMod, makeServiceDef, recordingLifecycle } from '../../helpers/mods.js'
+import { deferred } from '../../helpers/deferred.js'
 
 installSequenceClock()
 after(() => uninstallClock())
@@ -313,6 +314,72 @@ describe('integration/interceptor：解绑与重绑', () => {
     ])
     assert.equal(factories, 1, '重绑复用已实例化的 handler，不重新调用工厂')
     assert.equal(await proxyOf(h).hello('bob'), 'R:hello bob')
+  })
+})
+
+describe('integration/interceptor：工厂形态与目标形态', () => {
+  it('handler 工厂异步返回：绑定等待工厂完成，bound 仍先于 mod:loaded', async () => {
+    const h = createHarness()
+    const recorder = recordEvents(h.bus)
+    const gate = deferred<InterceptorHandler>()
+    const asp = aspect(
+      'async-factory',
+      [{ target: 'interface:IEchoService', method: 'hello', handler: () => gate.promise }],
+      recorder,
+    )
+    // 在 mod:loading 观测点放行工厂：若实现不 await 工厂结果，绑定时将拿不到中间件
+    h.bus.on('mod:loading', (p) => {
+      if (p.mod.name === 'async-factory') {
+        gate.resolve(async (_ctx, next) => `A:${await next()}`)
+      }
+    })
+
+    const outcome = await h.loadMods([targetMod(), asp])
+    assert.deepEqual(outcome.succeeded, ['target', 'async-factory'])
+    assert.equal(await proxyOf(h).hello('bob'), 'A:hello bob', '异步工厂完成后拦截生效')
+    assert.deepEqual(segment(recorder, 'mod:loading', 2), [
+      'mod:loading',
+      'onModLoading',
+      'onModLoaded',
+      'interceptor:bound',
+      'mod:loaded',
+    ])
+  })
+
+  it('handler 工厂返回非函数：归属切面 Mod 失败（不留半个切面）', async () => {
+    const h = createHarness()
+    const recorder = recordEvents(h.bus)
+    const bad = aspect(
+      'bad-return',
+      [{ target: 'interface:IEchoService', method: 'hello', handler: () => 42 as any }],
+      recorder,
+    )
+
+    const payload = await h.loadMods([targetMod(), bad]).then(
+      () => null,
+      (e) => e,
+    )
+    assert.ok(payload)
+    assert.equal(payload.errors[0].modName, 'bad-return')
+    assert.match(String(payload.errors[0].error), /must return a function/)
+    assert.ok(!recorder.names().includes('interceptor:bound'))
+    assert.equal(h.registry.getInstance(TARGET_KEY)!.stack.length, 0, '栈无残留')
+    assert.equal(await proxyOf(h).hello('bob'), 'hello bob', '目标不受影响')
+  })
+
+  it('target 为 mod:<mod>.<tag>：经服务键定位目标并绑定生效', async () => {
+    const h = createHarness()
+    const recorder = recordEvents(h.bus)
+    const asp = aspect(
+      'mod-target',
+      [{ target: 'mod:target.echo', method: 'hello', handler: () => async (_ctx, next) => `X:${await next()}` }],
+      recorder,
+    )
+
+    const outcome = await h.loadMods([targetMod(), asp])
+    assert.deepEqual(outcome.succeeded, ['target', 'mod-target'])
+    assert.equal(await proxyOf(h).hello('bob'), 'X:hello bob')
+    assert.equal(payloadOf(recorder, 'interceptor:bound').target, 'mod:target.echo')
   })
 })
 
