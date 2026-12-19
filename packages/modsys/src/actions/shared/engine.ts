@@ -524,8 +524,8 @@ export class SharedEngine {
 
     syncHook(def.lifecycle?.onModLoaded, def, instanced)
 
-    // runtime 无 proxies（含过渡期 interceptors）；如声明了，必须无异步绑定动作
-    if ((def.proxies?.length ?? 0) > 0 || (def.interceptors?.length ?? 0) > 0) {
+    // runtime 不得声明 proxies；如声明了，前置阶段直接报错
+    if ((def.proxies?.length ?? 0) > 0) {
       throw new Error('[modsys] builtin runtime mod must not declare proxies')
     }
 

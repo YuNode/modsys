@@ -45,7 +45,7 @@ export interface ModRecord {
   def: IMod
   state: ModStatus
   services: Map<string, ServiceRecord>
-  /** 归一化代理声明（proxies + 过渡期 interceptors，按合并序） */
+  /** 归一化代理声明（IMod.proxies 声明序） */
   proxies: NormalizedProxyDef[]
   interceptors: Map<string, InterceptorRecord> // key = interceptorKeyOf(target, method, seq)
   /** 钩子失败等 Mod 级失败的强制标记；重新加载开始时清除 */
@@ -58,7 +58,7 @@ export interface ModRecord {
 }
 
 /**
- * 拦截器记录键：含声明序 seq（同一切面允许同 target / method 的多条声明按序叠加）。
+ * 代理记录键：含声明序 seq（同一目标允许同 target / method 的多条声明按序叠加）。
  */
 export function interceptorKeyOf(target: string, method: string | null, seq = 0): string {
   return `${target}#${method ?? '*'}@${seq}`

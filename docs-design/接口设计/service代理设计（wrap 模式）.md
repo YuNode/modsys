@@ -3,7 +3,7 @@
 本文档为《外部接口和基本使用设计》的增量设计：在不修改目标 Mod 源码的前提下，改变其服务方法的执行逻辑（日志、缓存、事务、改写入参 / 返回值、短路等）。
 机制上**只做方法级代理包装，不引入第二套生命周期**——切面本身即 Mod，启停复用既有的加载 / 卸载时序与串行队列。
 
-> 命名已收拢到 **`IMod.proxies`** 家族（`wrap` / `replace`）：本文描述其中的 **wrap 模式**（原「拦截器」）；实现层替换（`replace`）见[《service代理设计（replace 模式）》](./service代理设计（replace 模式）.md)。为兼容存量代码，旧字段 `IMod.interceptors` 仍可用，内部归一化为 `mode: 'wrap'`；类型名 `IInterceptorDef` / `InterceptorHandler` / `InterceptorContext` 保留为 wrap 分支别名。建议先读《外部接口和基本使用设计》与《使用细节设计》。
+> 命名已收拢到 **`IMod.proxies`** 家族（`wrap` / `replace`）：本文描述其中的 **wrap 模式**（原「拦截器」）；实现层替换（`replace`）见[《service代理设计（replace 模式）》](./service代理设计（replace 模式）.md)。建议先读《外部接口和基本使用设计》与《使用细节设计》。
 
 ## 定位与分工
 
@@ -22,7 +22,7 @@
 三条设计原则：
 
 1. **不占标签、不进 DI 解析**：拦截器不注册 `serviceInterfaceTag`，不影响接口标签唯一性与依赖图；只作用于「已解析实例的调用路径」。
-2. **切面即 Mod**：wrap 声明在 `IMod.proxies`（`mode: 'wrap'`；兼容旧字段 `IMod.interceptors`）上；启用 / 停用 = `loadMods([aspectMod])` / `unloadMods([aspectMod])`，完全复用现有串行队列、失败回滚、事件体系。
+2. **切面即 Mod**：wrap 声明在 `IMod.proxies`（`mode: 'wrap'`，可缺省）上；启用 / 停用 = `loadMods([aspectMod])` / `unloadMods([aspectMod])`，完全复用现有串行队列、失败回滚、事件体系。
 3. **概念最小**：只引入一种原语——中间件链（`ctx` + `next`）。before / after / onError 不再单列，均可由中间件表达。
 4. **切面可依赖**：拦截器声明自己的 `dependencies`，与 service 共用同一套 DI 组装与校验规则——切面逻辑所需的服务经容器注入 `options`，不得靠闭包捕获绕过容器。
 
@@ -63,24 +63,33 @@ export type InterceptorHandlerFactory<TTarget extends object = IService, Opts = 
   (options: Opts) => InterceptorHandler<TTarget> | Promise<InterceptorHandler<TTarget>>
 
 /**
- * @deprecated 过渡期名称（wrap 分支）。新代码请用 IProxyDef + IMod.proxies。
- * 语义与下方 wrap 分支完全一致（mode 缺省 'wrap'）。
+ * 代理定义（判别联合）：wrap=方法级调用链包装；replace=解析层替换实现。
+ * 本文只展开 wrap 分支，replace 分支见《service代理设计（replace 模式）》。
  */
-export interface IInterceptorDef<TTarget extends object = IService, Opts = any> {
-  /**
-   * 目标服务。只接受两种显式形式：
-   * - 接口标签：'interface:IOrderService'
-   * - 跨 Mod 引用：'mod:order.order'
-   * 不接受裸 tag（无定位能力）；格式非法在加载期报错。
-   */
-  target: string
-  /** 目标方法名；省略表示拦截该服务的全部方法 */
-  method?: string
-  /** 依赖声明，语义与 IServiceDef.dependencies 完全一致（三种引用、别名规则、加载期校验） */
-  dependencies?: DependencyDesc[]
-  /** 中间件工厂：容器在绑定时按 dependencies 组装 options 并调用一次，得到实际执行的 handler */
-  handler: InterceptorHandlerFactory<TTarget, Opts>
-}
+export type IProxyDef<TTarget extends object = IService, Opts = any> =
+  | {
+      /** 显式声明 'wrap'；缺省亦按 wrap 处理 */
+      mode?: 'wrap'
+      /**
+       * 目标服务。只接受两种显式形式：
+       * - 接口标签：'interface:IOrderService'
+       * - 跨 Mod 引用：'mod:order.order'
+       * 不接受裸 tag（无定位能力）；格式非法在加载期报错。
+       */
+      target: string
+      /** 目标方法名；省略表示拦截该服务的全部方法 */
+      method?: string
+      /** 依赖声明，语义与 IServiceDef.dependencies 完全一致（三种引用、别名规则、加载期校验） */
+      dependencies?: DependencyDesc[]
+      /** 中间件工厂：容器在绑定时按 dependencies 组装 options 并调用一次，得到实际执行的 handler */
+      handler: InterceptorHandlerFactory<TTarget, Opts>
+    }
+  | {
+      mode: 'replace'
+      target: string
+      dependencies?: DependencyDesc[]
+      serviceImpl: IServiceImpl<TTarget>
+    }
 ```
 
 `IMod` 增量（其余字段不变）：
@@ -93,8 +102,6 @@ export interface IMod {
   lifecycle?: IModLifecycle
   /** 本 Mod 声明的代理（wrap / replace；可选） */
   proxies?: IProxyDef[]
-  /** @deprecated 过渡期字段：归一化为 mode:'wrap'，与 proxies 按声明序合并（proxies 在前） */
-  interceptors?: IInterceptorDef[]
   metadata?: Record<string, any>
 }
 ```
@@ -109,7 +116,7 @@ export interface IMod {
 
 ## 中间件链语义
 
-- **嵌套顺序（洋葱模型）**：同一方法上多个拦截器按**激活顺序**嵌套，先激活者在最外层；`await next()` 之前的逻辑正序执行，之后的逻辑逆序执行。同一切面内按归一化 `proxies`（含过渡字段）的声明序。
+- **嵌套顺序（洋葱模型）**：同一方法上多个拦截器按**激活顺序**嵌套，先激活者在最外层；`await next()` 之前的逻辑正序执行，之后的逻辑逆序执行。同一切面内按 `proxies` 声明序。
 - **改写入参**：`await next(newArgs)`；不传参则沿用当前入参。
 - **短路**：不调用 `next` 即返回，目标方法与其他内层拦截器均不执行。
 - **改写返回**：`return` 任意值覆盖结果（含短路返回）。
@@ -122,7 +129,7 @@ export interface IMod {
 
 - **三层叠加**：同一方法多环嵌套、跨切面 Mod 共栈（切面之间不感知，仅经 `next` 串联）、运行期动态压栈 / 弹栈即时生效——叠加是内在属性，无需额外声明。
 - **叠加不变量**：① 目标重绑时叠加次序保持稳定（handler 复用，仅更换包装对象）；② 切面重复 `loadMods` 幂等，不会重复入栈；③ 任一环抛错沿链反向传播，由各环自行改写 / 吞掉，不影响容器成败。
-- **顺序口径**：执行先后 = 激活（加载）顺序；同一切面内为 `interceptors` 声明序。当前无显式 `order/priority`（见 MVP 可延后），顺序敏感场景（如鉴权须位于缓存之外）以「切面加载顺序约定」覆盖。
+- **顺序口径**：执行先后 = 激活（加载）顺序；同一切面内为 `proxies` 声明序。当前无显式 `order/priority`（见 MVP 可延后），顺序敏感场景（如鉴权须位于缓存之外）以「切面加载顺序约定」覆盖。
 
 ## 函数形态服务的处理
 
@@ -172,7 +179,7 @@ wrap 模式即触发 `mode: 'wrap'` 的两条事件（不再有独立的 `interc
 | 模块 | 位置 | 增量职责 | 依赖 |
 | --- | --- | --- | --- |
 | `types` | `src/types.ts` | `IProxyDef`（wrap 分支）/ `InterceptorHandler` / `InterceptorContext`；`IMod.proxies`；`ModEventMap` 加 `proxy:*` 两条 | 无 |
-| `aop.proxy` | `src/runtime-support/aop/proxy.ts` | `normalizeProxies`：proxies 在前、过渡 interceptors 追加为 wrap，统一记录序 | `types` |
+| `aop.proxy` | `src/runtime-support/aop/proxy.ts` | `normalizeProxies`：按 `proxies` 声明序归一化并生成记录键，wrap / replace 判别守卫 | `types` |
 | `aop.interceptor` | `src/runtime-support/aop/interceptor.ts` | 纯函数：把「拦截器列表 + 方法名」编译为调用链（chain builder），产出稳定 Proxy 的处理器；按形态选 `apply` / `get` 陷阱；支持 `getImpl()` 以兼容 replace | `types` |
 | `di.registry` | `src/runtime-support/di/registry.ts` | 登记处维护 `{ raw, stack, proxy }` 三元结构与全方法缓存；另持 replace 声明表（见《service代理设计（replace 模式）》） | `runtime-support/aop`, `types`, `utils` |
 | `sys-state/state-machine` | `src/sys-state/state-machine.ts` | 聚合函数纳入代理记录状态（active / waiting，含 `mode` 字段） | `types` |
@@ -213,7 +220,7 @@ export const orderCacheAspect: IMod = {
 
 ## MVP 边界
 
-- **必须**：声明式 `IMod.proxies`（wrap 分支；兼容旧 `interceptors` 字段）；中间件语义与洋葱序；绑定 / waiting / 重绑规则；`proxy:*` 事件；状态聚合扩展；绑定失败按 Mod 失败处理。
+- **必须**：声明式 `IMod.proxies`（wrap 分支）；中间件语义与洋葱序；绑定 / waiting / 重绑规则；`proxy:*` 事件；状态聚合扩展；绑定失败按 Mod 失败处理。
 - **可延后**：`ISysService` 上的动态注册 / 注销 API（先以 load / unload 切面 Mod 代替）；`InterfaceRegistry` declaration merging 做标签 → 类型的强校验；显式 `order/priority` 字段（当前顺序 = 激活顺序）；访问器 / Symbol 键 / 非函数属性的拦截；拦截器 `dependencies` 参与全局环检测（当前仅校验格式 / 可见性）；handler 工厂的资源释放契约（`dispose`，当前由闭包与 GC 承担，需要显式清理可借切面 Mod 的 `onModUnloaded`）。
 - **已知限制**：
   - 目标方法内 `return this` 的链式调用拿到的是物理实例，后续调用绕过拦截（receiver 规则的代价）；

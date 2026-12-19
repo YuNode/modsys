@@ -1,9 +1,9 @@
 /** 通用夹具：服务定义 / Mod / 切面 / 失败注入 / 钩子记录。 */
 import type {
-  IInterceptorDef,
   IInstanceService,
   IMod,
   IModLifecycle,
+  IProxyDef,
   IService,
   IServiceDef,
 } from '../../src/types.js'
@@ -20,14 +20,11 @@ export function makeMod(init: Partial<IMod> & { name: string }): IMod {
   return { serviceDefs: [], ...init }
 }
 
-export function makeAspect(
-  name: string,
-  interceptor: Partial<IInterceptorDef> & { target: string },
-): IMod {
+export function makeAspect(name: string, proxy: Partial<IProxyDef> & { target: string }): IMod {
   return makeMod({
     name,
     serviceDefs: [],
-    interceptors: [{ method: null, handler: () => async () => undefined, ...interceptor } as IInterceptorDef],
+    proxies: [{ method: null, handler: () => async () => undefined, ...proxy } as IProxyDef],
   })
 }
 

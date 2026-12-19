@@ -4,7 +4,7 @@
  * 本文件不产生运行时用例（不被 node --test 发现），仅由 `tsc --noEmit`
  * （见 package.json 的 typecheck 脚本，覆盖 tsconfig.test.json 全部测试文件）做编译期检查。
  *
- * 说明：IInterceptorDef.target / IServiceDef.dependencies 的**字符串格式**（裸 tag 不接受等）
+ * 说明：IProxyDef.target / IServiceDef.dependencies 的**字符串格式**（裸 tag 不接受等）
  * 属运行期校验，编译期不校验——此处不作为断言。
  */
 import type { IInstanceService, IMod, ModErrorEntry, ModEventMap } from '../../src/types.js'

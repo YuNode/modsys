@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
-import type { IInterceptorDef, IMod, IService, InterceptorHandler } from '../../../src/types.js'
+import type { IMod, IProxyDef, IService, InterceptorHandler } from '../../../src/types.js'
 import { createHarness, type Harness } from '../../helpers/harness.js'
 import { payloadOf, recordEvents, type Recorder } from '../../helpers/timeline.js'
 import { installSequenceClock, uninstallClock } from '../../helpers/clock.js'
@@ -33,11 +33,11 @@ function targetMod(): IMod {
   })
 }
 
-function aspect(name: string, interceptors: IInterceptorDef[], recorder?: Recorder): IMod {
+function aspect(name: string, proxies: IProxyDef[], recorder?: Recorder): IMod {
   return makeMod({
     name,
     serviceDefs: [],
-    interceptors,
+    proxies,
     // 钩子标记写入共享时间线，与事件交错断言（见测试设计 §5.1）
     lifecycle: recorder ? recordingLifecycle((n) => recorder.mark(n)) : undefined,
   })
@@ -384,7 +384,7 @@ describe('integration/interceptor：工厂形态与目标形态', () => {
 })
 
 describe('integration/interceptor：叠加与顺序', () => {
-  it('跨切面按激活顺序嵌套，同切面按 interceptors 声明序；重复 loadMods 不重复入栈', async () => {
+  it('跨切面按激活顺序嵌套，同切面按 proxies 声明序；重复 loadMods 不重复入栈', async () => {
     const h = createHarness()
     const calls: string[] = []
     const mw = (label: string) => () => async (_ctx: any, next: any) => {

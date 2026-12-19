@@ -44,7 +44,7 @@ export type ProxyMode = 'wrap' | 'replace'
 
 export type IProxyDef<TTarget extends object = IService, Opts = any> =
   | {
-      /** 缺省 'wrap'：与原 interceptors 语义完全一致 */
+      /** 显式声明 'wrap'；缺省亦按 wrap（方法级调用链包装） */
       mode?: 'wrap'
       /**
        * 目标服务。只接受两种显式形式：
@@ -77,8 +77,6 @@ export interface IMod {
   lifecycle?: IModLifecycle
   /** 本 Mod 声明的代理（wrap / replace）；启用 / 停用 = loadMods / unloadMods */
   proxies?: IProxyDef[]
-  /** @deprecated 过渡期字段：内部归一化为 mode:'wrap'（IInterceptorDef 即 wrap 分支），与 proxies 按声明序合并（proxies 在前） */
-  interceptors?: IInterceptorDef[]
   metadata?: Record<string, any>
 }
 ```
@@ -114,7 +112,7 @@ export interface IMod {
 
 - `proxy:bound`：`{ modName, target, mode, method: string | null, timestamp }`；`wrap` 且 `method: null` 表示全方法模式，`replace` 恒为 `null`
 - `proxy:unbound`：同上（声明方卸载 / wrap 目标下线；replace 不随目标下线失效）
-- **命名一次性收拢**：本次实现直接以 `proxy:*` 为唯一事件名，未保留 `interceptor:*` 别名事件（旧字段 `interceptors` 保留过渡，归一化为 wrap 后照常触发 `proxy:*`）。
+- **命名一次性收拢**：实现直接以 `proxy:*` 为唯一事件名，未保留 `interceptor:*` 别名事件。
 
 ## 6. 授权与安全
 
@@ -124,7 +122,7 @@ export interface IMod {
 
 ## 7. 实施记录（已落地）
 
-1. `types.ts`：新增 `ProxyMode` / `IProxyDef`（判别联合）与 `IMod.proxies`；`IInterceptorDef` 保留为 wrap 分支并标 `@deprecated`；`ModEventMap` 增加 `proxy:bound` / `proxy:unbound`；
+1. `types.ts`：新增 `ProxyMode` / `IProxyDef`（判别联合，wrap 分支内联）与 `IMod.proxies`；`ModEventMap` 增加 `proxy:bound` / `proxy:unbound`；
 2. `runtime-support/aop`：新增 `proxy.ts`（`normalizeProxies` 归一化 + 判别守卫）；`interceptor.ts` 的 `createServiceProxy` 增加可选 `getImpl()`（缺省恒为 raw，无行为变化），调用 receiver / 属性透传 / `ctx.target` 均取当前实现；
 3. `di.registry`：新增 replace 声明表（`targetKey -> ReplaceRecord[]`，激活序，末尾最外层），`currentImplOf(key)` 供稳定 Proxy 实时分派；`registerInstance` 注入 `getImpl`；
 4. `sys-state/store`：`InterceptorRecord` 增加 `mode` 字段；`ModRecord.proxies` 保存归一化声明；记录键仍由 `interceptorKeyOf(target, method, seq)` 生成（seq = 归一化下标）；

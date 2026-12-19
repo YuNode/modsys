@@ -58,7 +58,7 @@ async function loadBatch(mods, opts): Promise<BatchResult> {
   for (let i = 0; i < mods.length; i++) {
     const def = mods[i]
     if (isIdle(def.name)) continue                       // 幂等兜底（用例层已判）
-    store.registerMod(def)                               // 空壳；归一化 def.proxies（含过渡 interceptors）一并登记 waiting
+    store.registerMod(def)                               // 空壳；归一化 def.proxies 一并登记 waiting
     try {
       const missing = checkEntryDeps(def)
       if (missing.length) { /* ① markServicePending + emit mod:pending */ continue }

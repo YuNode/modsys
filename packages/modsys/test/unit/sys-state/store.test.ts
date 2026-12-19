@@ -14,7 +14,7 @@ function setup() {
       { serviceTag: 'a', serviceImpl: class {}, dependencies: [] },
       { serviceTag: 'b', serviceImpl: class {}, dependencies: ['a'], serviceInterfaceTag: 'IToken' },
     ],
-    interceptors: [{ target: 'interface:IOrderService', method: 'run', handler: () => async () => undefined }],
+    proxies: [{ target: 'interface:IOrderService', method: 'run', handler: () => async () => undefined }],
   }
   store.registerMod(mod as any)
   return { bus, store }

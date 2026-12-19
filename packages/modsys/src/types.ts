@@ -121,35 +121,31 @@ export type InterceptorHandler<TTarget extends object = IService> = (
 export type InterceptorHandlerFactory<TTarget extends object = IService, Opts = any> =
   (options: Opts) => InterceptorHandler<TTarget> | Promise<InterceptorHandler<TTarget>>
 
-/**
- * @deprecated 过渡期名称（wrap 模式）。新代码请用 `IProxyDef` + `IMod.proxies`；
- * 本类型保留以兼容存量 Mod，内部归一化为 `mode: 'wrap'`。
- */
-export interface IInterceptorDef<TTarget extends object = IService, Opts = any> {
-  /**
-   * 目标服务。只接受两种显式形式：
-   * - 接口标签：'interface:IOrderService'
-   * - 跨 Mod 引用：'mod:order.order'
-   * 不接受裸 tag（无定位能力）；格式非法在加载期报错。
-   */
-  target: string
-  /** 目标方法名；省略表示拦截该服务的全部方法 */
-  method?: string
-  /** 依赖声明，语义与 IServiceDef.dependencies 完全一致（三种引用、别名规则、加载期校验） */
-  dependencies?: DependencyDesc[]
-  /** 中间件工厂：容器在绑定时按 dependencies 组装 options 并调用一次，得到实际执行的中间件 */
-  handler: InterceptorHandlerFactory<TTarget, Opts>
-}
-
 /** 代理模式：wrap=只包装调用行为（原拦截器）；replace=替换依赖解析的结果（稳定 proxy 背后可变目标） */
 export type ProxyMode = 'wrap' | 'replace'
 
 /**
- * 代理定义，声明在 IMod.proxies 上（《service代理设计（replace 模式）》）。
- * 判别联合：mode 决定字段集，加载期校验匹配。
+ * 代理定义，声明在 IMod.proxies 上（《service代理设计（wrap 模式）》/《service代理设计（replace 模式）》）。
+ * 判别联合：mode 决定字段集，加载期校验匹配；wrap 的 mode 可缺省。
  */
 export type IProxyDef<TTarget extends object = IService, Opts = any> =
-  | (IInterceptorDef<TTarget, Opts> & { mode?: 'wrap' })
+  | {
+      /** 显式声明 'wrap'；缺省亦按 wrap 处理 */
+      mode?: 'wrap'
+      /**
+       * 目标服务。只接受两种显式形式：
+       * - 接口标签：'interface:IOrderService'
+       * - 跨 Mod 引用：'mod:order.order'
+       * 不接受裸 tag（无定位能力）；格式非法在加载期报错。
+       */
+      target: string
+      /** 目标方法名；省略表示拦截该服务的全部方法 */
+      method?: string
+      /** 依赖声明，语义与 IServiceDef.dependencies 完全一致（三种引用、别名规则、加载期校验） */
+      dependencies?: DependencyDesc[]
+      /** 中间件工厂：容器在绑定时按 dependencies 组装 options 并调用一次，得到实际执行的中间件 */
+      handler: InterceptorHandlerFactory<TTarget, Opts>
+    }
   | {
       mode: 'replace'
       /** 目标服务；仅 'interface:IXxx' / 'mod:<mod>.<tag>' 两种显式形式（不接受裸 tag） */
@@ -180,10 +176,6 @@ export interface IMod {
    * 详见《service代理设计（replace 模式）》。
    */
   proxies?: IProxyDef[]
-  /**
-   * @deprecated 过渡期字段：内部归一化为 `mode: 'wrap'`，与 `proxies` 按声明序合并（proxies 在前）。
-   */
-  interceptors?: IInterceptorDef[]
   /** 预留：Mod 级附加元数据，框架当前不解释，供宿主 / 工具读取 */
   metadata?: Record<string, any>
 }

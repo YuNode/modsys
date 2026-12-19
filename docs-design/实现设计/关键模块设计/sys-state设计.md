@@ -54,8 +54,8 @@ interface ModRecord {
   def: IMod
   state: ModStatus
   services: Map<string, ServiceRecord>          // key = serviceTag
-  proxies: NormalizedProxyDef[]                // normalizeProxies(def)：proxies + 过渡 interceptors
-  interceptors: Map<string, InterceptorRecord>  // key = interceptorKeyOf(target, method, seq)
+proxies: NormalizedProxyDef[]                // normalizeProxies(def)：按 proxies 声明序
+interceptors: Map<string, InterceptorRecord>  // key = interceptorKeyOf(target, method, seq)
 }
 ```
 
@@ -183,7 +183,7 @@ export function aggregate(input: AggregateInput): ModStatus {
 3. **级联 Pending**：`markServiceCascaded(rec, missing)`：状态转 `pending`、`active=false`、**保留 instance**；同时由 registry 释放标签、引擎广播 `mod:pending`（按 Mod 去重）。
 4. **自动激活**：`findPending()` 筛出候选 → 引擎先 `dropServiceInstance`（销毁旧实例、广播 `service:unloaded`）→ `beginServiceLoad` 重走加载时序。
 5. **幂等**：用例层在入队后先查状态——`loaded` / `loading` / `unloading` 直接返回，不调用任何写入；`error` / `pending` / `unloaded` 才进入加载。
-6. **切面 Mod**：`registerMod(def)` 顺带把归一化 `proxies`（含过渡 `interceptors`）登记为 `waiting` → 引擎绑定成功后 `markInterceptorBound`（→ `active`）；wrap 目标被卸时 `resetInterceptorWaiting` / `removeInterceptor`，目标重载后经 settle 重绑；replace 不随目标下线失效；卸载时逐条弹栈 / 移除声明并 `removeInterceptor`。纯切面 Mod 全程无服务写入，聚合完全由代理记录状态决定。
+6. **切面 Mod**：`registerMod(def)` 顺带把归一化 `proxies` 登记为 `waiting` → 引擎绑定成功后 `markInterceptorBound`（→ `active`）；wrap 目标被卸时 `resetInterceptorWaiting` / `removeInterceptor`，目标重载后经 settle 重绑；replace 不随目标下线失效；卸载时逐条弹栈 / 移除声明并 `removeInterceptor`。纯切面 Mod 全程无服务写入，聚合完全由代理记录状态决定。
 7. **初始 Pending**：入口判定未满足 → `markServicePending(mod, tag, missing)`（无实例）→ Mod 聚合 `pending` 并发 `mod:pending`；依赖满足后由 settle 走 `beginServiceLoad` 重走加载时序。
 
 ## 6. 边界决策

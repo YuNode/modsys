@@ -16,7 +16,7 @@ export function serviceKey(modName: string, serviceTag: string): string {
 
 /**
  * 拦截绑定键：全局唯一且稳定。
- * seq = 该拦截器在切面 `interceptors` 数组中的声明序：同一切面允许声明多个
+ * seq = 该代理在切面 `proxies` 数组中的声明序：同一切面允许声明多个
  * 同 target / method 的拦截器（按声明序叠加），故键必须含声明序。
  */
 export function bindingKeyOf(aspectModName: string, target: string, method: string | null, seq = 0): string {

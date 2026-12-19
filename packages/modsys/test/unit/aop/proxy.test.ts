@@ -1,5 +1,5 @@
 /**
- * unit/aop.proxy：IMod.proxies 归一化（seq 序、模式判别、过渡字段合并）。
+ * unit/aop.proxy：IMod.proxies 归一化（seq 序、模式判别）。
  * 记录键 / 绑定 / 卸载全程依赖该序，属全局不变量。
  */
 import assert from 'node:assert/strict'
@@ -29,19 +29,6 @@ describe('unit/aop.proxy：normalizeProxies', () => {
     assert.equal(out[1].method, null)
     assert.deepEqual(out[1].dependencies, ['d=mod:z.w'])
     assert.equal((out[1] as any).serviceImpl, serviceImpl)
-  })
-
-  it('过渡字段 interceptors 追加在 proxies 之后（统一记录序）', () => {
-    const out = normalizeProxies({
-      name: 'm',
-      serviceDefs: [],
-      proxies: [{ mode: 'replace', target: 'interface:IA', serviceImpl: (() => ({})) as any }],
-      interceptors: [{ target: 'interface:IB', handler: (() => async () => undefined) as any }],
-    } as IMod)
-    assert.deepEqual(
-      out.map((p: { mode: string; target: string }) => [p.mode, p.target]),
-      [['replace', 'interface:IA'], ['wrap', 'interface:IB']],
-    )
   })
 
   it('isReplaceProxy 判别守卫', () => {
