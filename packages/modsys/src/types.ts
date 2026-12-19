@@ -41,7 +41,8 @@ export type InterfaceTag = `I${string}`
 export type ServiceTag = string
 
 /**
- * 依赖引用描述：`<alias>=<ref>`，ref 为接口引用 / 跨 Mod 引用 / Mod 内 tag。
+ * 依赖引用描述：`<alias>=<ref>`，ref 为接口引用（interface:）/ 跨 Mod 引用（mod:）/
+ * 系统命名空间引用（sys:env / sys:args，别名可省略）/ Mod 内 tag（无前缀）。
  * 合法形式与解析顺序见 IServiceDef.dependencies 及《使用细节设计》的「DI机制」。
  */
 export type DependencyDesc = string
@@ -53,11 +54,12 @@ export interface IServiceDef<S extends IService = IService, Opts = any> {
   /** 服务实现：类或工厂函数；Opts 决定其 options 入参的形状 */
   serviceImpl: IServiceImpl<S, Opts>
   /**
-   * 依赖的其他服务列表，三种引用格式（显式前缀，无歧义）：
+   * 依赖的其他服务列表，三种服务引用格式（显式前缀，无歧义）：
    * - 接口引用：'<alias>=interface:IXxxService'（**必须带别名**，从接口注册表查找实现）
    * - 跨 Mod 引用：'mod:<modName>.<serviceTag>'（默认字段名为 <serviceTag>，可 '<alias>=' 覆盖）
    * - Mod 内引用：'<serviceTag>'（默认字段名为 <serviceTag>，可 '<alias>=' 覆盖；不得含 '.'）
-   * `<alias>=` 指定的字段名即注入到 options 的键名；未写别名时取引用末段的 serviceTag。
+   * - 系统命名空间引用：'sys:env' / 'sys:args'（别名可省略，缺省取目标名；注入运行时上下文值而非服务）
+   * `<alias>=` 指定的字段名即注入到 options 的键名；未写别名时取引用末段（sys: 取目标名）。
    */
   dependencies?: DependencyDesc[]
   /**
@@ -178,6 +180,21 @@ export enum ModStatus {
 
 /* ============================== 运行时服务契约 ============================== */
 
+/**
+ * 宿主经加载入口提供的系统级输入（《配置设计》）。
+ *
+ * - `env`：宿主全局默认表（字符串映射）；组装时与探测环境合并，**同名键以探测环境为准**（部署权威）；
+ * - `modArgs`：per-Mod 显式入参（具名映射，任意字面量），按 Mod name 匹配。
+ *
+ * 二者互不合并，分别经 `sys:env` / `sys:args` 专用引用注入服务：不注册为服务、不进事件、不可被拦截。
+ */
+export interface ISysOptions {
+  /** 宿主全局默认（字符串层）；探测环境同名键优先 */
+  env?: Record<string, string>
+  /** per-Mod 显式入参（具名映射，任意字面量）；按 Mod name 匹配 */
+  modArgs?: Record<string, Record<string, unknown>>
+}
+
 /** `loadMods` 选项 */
 export interface ILoadModsOptions {
   /**
@@ -185,6 +202,11 @@ export interface ILoadModsOptions {
    * true：不允许残留 Pending（缺失 / 环均视为失败），否则 reject `SysErrorPayload`。
    */
   strict?: boolean
+  /**
+   * 系统级输入（可选）：本次入口生效的环境默认表与 per-Mod 入参。
+   * 已显式提供的项覆盖旧值，未提供的项沿用 store 中最近一次生效值。
+   */
+  sys?: ISysOptions
 }
 
 /** `replaceMods` 选项 */
@@ -196,6 +218,8 @@ export interface IReplaceModsOptions {
   rollbackOnFailure?: boolean
   /** 透传 loadMods 的 strict：true 时新批残留 Pending 即视为失败 */
   strict?: boolean
+  /** 系统级输入（可选）：仅作用于 newMods（旧批卸载不需要配置；回滚时沿用 store 中旧值） */
+  sys?: ISysOptions
 }
 
 /** `sys:error` 的 payload；`ISysService.loadMods` 失败时 reject 的也是它 */

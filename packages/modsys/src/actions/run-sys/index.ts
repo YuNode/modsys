@@ -9,7 +9,7 @@
  * 必有且只有一个被 emit；所有 mod:* / service:* / interceptor:* 事件先于终态事件派发完毕。
  */
 
-import type { IMod, ModErrorEntry, SysErrorPayload } from '../../types.js'
+import type { IMod, ISysOptions, ModErrorEntry, SysErrorPayload } from '../../types.js'
 import { createEventBus } from '../../events/index.js'
 import { Registry } from '../../runtime-support/di/registry.js'
 import { SysStateStore } from '../../sys-state/store.js'
@@ -22,7 +22,11 @@ import { makeErrorEntry, makeSysErrorPayload } from '../../utils/errors.js'
 import { now } from '../../utils/clock.js'
 import { createQueue } from '../../utils/queue.js'
 
-export function runSys(mods: IMod[]): void {
+/**
+ * 引导入口：第二参数为可选的系统级输入（env / modArgs，见《配置设计》），
+ * 随本批加载生效，经 `sys:env` / `sys:args` 注入服务。
+ */
+export function runSys(mods: IMod[], opts?: ISysOptions): void {
   const bus = createEventBus()
   const registry = new Registry()
   const store = new SysStateStore()
@@ -42,8 +46,8 @@ export function runSys(mods: IMod[]): void {
   // 保留名：调用方传入 "runtime" 直接报错
   rejectReservedNames(mods)
 
-  // 本批加载（入队，串行）；返回 void——成败一律经事件感知
-  void loadMods(mods).then(
+  // 本批加载（入队，串行）；返回 void——成败一律经事件感知。系统级输入随入口下传
+  void loadMods(mods, { sys: opts }).then(
     (outcome) => {
       // runSys 承诺全部 Loaded：结束仍 Pending（或 settle 激活失败）即 sys:error
       const errors: ModErrorEntry[] = [...outcome.autoErrors]

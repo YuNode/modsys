@@ -1,9 +1,10 @@
 /**
  * di.dependency：把 DependencyDesc 字符串解析为结构化引用。
  *
- * 三种引用（显式前缀，无歧义）：
+ * 四种引用（显式前缀，无歧义）：
  * - 接口引用：'<alias>=interface:IXxxService'（必须带别名，剩余须为 I 开头的 InterfaceTag）
  * - 跨 Mod 引用：'mod:<modName>.<serviceTag>'（按第一个 '.' 切分；可带别名）
+ * - 系统命名空间引用：'sys:env' / 'sys:args'（别名可省略，缺省取目标名；白名单外报错）
  * - Mod 内引用：'<serviceTag>'（不得含 '.'；可带别名）
  *
  * 字段名（别名）规则：显式 `<alias>=` 优先，否则取引用末段的 serviceTag。
@@ -12,7 +13,10 @@
 
 import type { DependencyDesc, InterfaceTag } from '../../types.js'
 
-export type DependencyKind = 'interface' | 'mod' | 'local'
+export type DependencyKind = 'interface' | 'mod' | 'sys' | 'local'
+
+/** 系统命名空间引用目标（当前封闭白名单） */
+export type SysTarget = 'env' | 'args'
 
 export interface ParsedDependency {
   /** 原始描述串（诊断用） */
@@ -26,6 +30,8 @@ export interface ParsedDependency {
   modName?: string
   /** kind === 'mod' | 'local' */
   serviceTag?: string
+  /** kind === 'sys'：目标名（'env' | 'args'） */
+  sysTarget?: SysTarget
 }
 
 export function parseDependency(desc: DependencyDesc): ParsedDependency {
@@ -81,6 +87,16 @@ export function parseDependency(desc: DependencyDesc): ParsedDependency {
       throw new Error(`[modsys] invalid cross-mod reference "${desc}": service tag side must not contain "."`)
     }
     return { desc, alias: alias ?? serviceTag, kind: 'mod', modName, serviceTag }
+  }
+
+  if (ref.startsWith('sys:')) {
+    const target = ref.slice('sys:'.length).trim()
+    if (target !== 'env' && target !== 'args') {
+      throw new Error(
+        `[modsys] invalid system reference "${desc}": target must be "env" or "args" (got "${target}")`,
+      )
+    }
+    return { desc, alias: alias ?? target, kind: 'sys', sysTarget: target }
   }
 
   // Mod 内引用：整串作为 serviceTag，不得含 '.'；归属 Mod 由调用方（同 Mod）确定

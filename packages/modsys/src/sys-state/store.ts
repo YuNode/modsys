@@ -9,6 +9,7 @@
 import type { IMod, IService, ModStatus } from '../types.js'
 import { ModStatus as MS } from '../types.js'
 import { aggregate, assertTransition, canTransition, type InterceptorState } from './state-machine.js'
+import { probeEnv } from '../utils/env.js'
 
 export interface ServiceRecord {
   modName: string
@@ -41,6 +42,11 @@ export interface ModRecord {
   interceptors: Map<string, InterceptorRecord> // key = interceptorKeyOf(target, method, seq)
   /** 钩子失败等 Mod 级失败的强制标记；重新加载开始时清除 */
   forcedError?: unknown
+  /**
+   * 本 Mod 最近一次生效的显式入参（《配置设计》sys:args 源）。
+   * 未显式传入过入参时为 undefined（解析时按空对象处理）。
+   */
+  sysArgs?: Record<string, unknown>
 }
 
 /**
@@ -52,8 +58,47 @@ export function interceptorKeyOf(target: string, method: string | null, seq = 0)
 
 export class SysStateStore {
   private mods = new Map<string, ModRecord>()
+  /** 宿主全局默认表（最近一次入口显式设置；整体替换） */
+  private envDefaults: Record<string, string> = {}
+  /** 探测 + 默认的合并快照（冻结缓存，保证同一时刻所有 Mod 拿到同一对象） */
+  private envSnapshot: Record<string, string> | null = null
+  /** 按 Mod name 记忆最近一次生效入参；卸载不清除，供重建沿用 */
+  private lastModArgs = new Map<string, Record<string, unknown>>()
 
   /* ------------------------------ 查询 ------------------------------ */
+
+  /**
+   * 设置宿主全局默认表：仅在显式提供时**整体替换**，随后刷新环境快照。
+   * 未提供（undefined）时保留旧默认表（对应「未传则沿用旧值」）。
+   */
+  setEnvDefaults(env?: Record<string, string>): void {
+    if (env) this.envDefaults = { ...env }
+    this.refreshEnvSnapshot()
+  }
+
+  /** 刷新环境快照：`{ ...默认表, ...探测环境 }`（探测环境同名键优先） */
+  refreshEnvSnapshot(): void {
+    this.envSnapshot = Object.freeze({ ...this.envDefaults, ...probeEnv() })
+  }
+
+  /** 当前全局环境快照（惰性初始化；同一时刻返回同一冻结对象） */
+  currentEnv(): Record<string, string> {
+    if (!this.envSnapshot) this.refreshEnvSnapshot()
+    return this.envSnapshot as Record<string, string>
+  }
+
+  /** 记录某 Mod 本次生效的显式入参（仅入口显式传入时调用） */
+  setModArgs(name: string, args: Record<string, unknown>): void {
+    const frozen = Object.freeze({ ...args })
+    this.lastModArgs.set(name, frozen)
+    const rec = this.mods.get(name)
+    if (rec) rec.sysArgs = frozen
+  }
+
+  /** 取某 Mod 最近一次生效入参（无记录则空对象，冻结） */
+  getModArgs(name: string): Record<string, unknown> {
+    return this.lastModArgs.get(name) ?? Object.freeze({})
+  }
 
   hasMod(name: string): boolean {
     return this.mods.has(name)

@@ -34,7 +34,7 @@ export function createLoadModsUseCase(ctx: SharedContext): LoadModsUseCase {
     assertCallableContext()
     rejectReservedNames(mods)
     return queue.enqueue(async () => {
-      const result = await engine.loadBatch(mods)
+      const result = await engine.loadBatch(mods, opts?.sys)
       const settled = await settle(engine)
 
       if (result.errors.length > 0) {
@@ -130,10 +130,11 @@ function detectDeadlock(engine: SharedEngine): ModErrorEntry | null {
         const p = parseDependency(desc)
         if (p.kind === 'local') targetKey = `${n.modName}.${p.serviceTag}`
         else if (p.kind === 'mod') targetKey = `${p.modName}.${p.serviceTag}`
-        else {
+        else if (p.kind === 'interface') {
           const provider = nodes.find((x) => x.interfaceTag === p.interfaceTag)
           targetKey = provider?.key
         }
+        // sys: 引用不构成 Pending 节点间的依赖边
       } catch {
         continue
       }

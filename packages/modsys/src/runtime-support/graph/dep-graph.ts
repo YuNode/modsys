@@ -98,9 +98,10 @@ export function dependentsClosure(seedKeys: ReadonlySet<string>, nodes: GraphSer
         targets.add(`${n.modName}.${parsed.serviceTag}`)
       } else if (parsed.kind === 'mod') {
         targets.add(`${parsed.modName}.${parsed.serviceTag}`)
-      } else {
+      } else if (parsed.kind === 'interface') {
         for (const k of byInterface.get(parsed.interfaceTag!) ?? []) targets.add(k)
       }
+      // sys: 引用不构成服务间依赖边
     }
     for (const t of targets) {
       const arr = referencedBy.get(t) ?? []

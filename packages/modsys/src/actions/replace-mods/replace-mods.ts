@@ -49,8 +49,8 @@ export function createReplaceModsUseCase(ctx: SharedContext): ReplaceModsUseCase
         throw makeSysErrorPayload(phase1.errors, newMods.map((m) => m.name))
       }
 
-      // 阶段二：严格等价 loadMods(newMods, { strict })
-      const phase2 = await engine.loadBatch(newMods)
+      // 阶段二：严格等价 loadMods(newMods, { strict })；sys 仅作用于新批
+      const phase2 = await engine.loadBatch(newMods, opts?.sys)
       const strictFailure =
         !!opts?.strict && phase2.pending.length > 0
           ? makeSysErrorPayload(makePendingEntries(engine, phase2.pending))

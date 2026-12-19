@@ -34,6 +34,33 @@ describe('di.dependency：依赖描述符解析', () => {
     assert.equal(aliased.alias, 't')
   })
 
+  it('系统命名空间引用：sys:env / sys:args，别名可省略（缺省取目标名）', () => {
+    const env = parseDependency('sys:env')
+    assert.equal(env.kind, 'sys')
+    assert.equal(env.sysTarget, 'env')
+    assert.equal(env.alias, 'env')
+
+    const args = parseDependency('sys:args')
+    assert.equal(args.kind, 'sys')
+    assert.equal(args.sysTarget, 'args')
+    assert.equal(args.alias, 'args')
+
+    const aliased = parseDependency('cfg=sys:args')
+    assert.equal(aliased.kind, 'sys')
+    assert.equal(aliased.sysTarget, 'args')
+    assert.equal(aliased.alias, 'cfg')
+  })
+
+  it('系统命名空间引用：未知目标 / 大小写错误一律抛错且信息含原始串', () => {
+    for (const desc of ['sys:foo', 'x=sys:', 'sys:ENV', 'sys:config']) {
+      assert.throws(() => parseDependency(desc), (e: unknown) => {
+        assert.ok(e instanceof Error)
+        assert.ok((e as Error).message.includes(desc))
+        return true
+      }, `应拒绝: "${desc}"`)
+    }
+  })
+
   it('两端空白被裁剪', () => {
     const parsed = parseDependency('  logger = interface:ILoggerService  ')
     assert.equal(parsed.alias, 'logger')

@@ -18,6 +18,7 @@ import type {
   ModErrorEntry,
   ModEventMap,
   ModStatus,
+  ISysOptions,
 } from '../../types.js'
 import { ModStatus as MS } from '../../types.js'
 import { Registry, bindingKeyOf, serviceKey } from '../../runtime-support/di/registry.js'
@@ -99,7 +100,13 @@ export class SharedEngine {
 
   /* ============================== 加载 ============================== */
 
-  async loadBatch(mods: IMod[]): Promise<BatchResult> {
+  /**
+   * 批次加载。`sys` 为本次入口提供的系统级输入（env 默认表 / per-Mod 入参）：
+   * 已提供的项覆盖旧值，未提供的项沿用 store 中最近一次生效值（见《配置设计》）。
+   */
+  async loadBatch(mods: IMod[], sys?: ISysOptions): Promise<BatchResult> {
+    // 环境默认表仅在显式提供时整体替换（随后 store 内部刷新快照）
+    if (sys?.env) this.ctx.store.setEnvDefaults(sys.env)
     const res: BatchResult = { succeeded: [], pending: [], errors: [], aborted: [] }
     for (let i = 0; i < mods.length; i++) {
       const def = mods[i]
@@ -109,7 +116,7 @@ export class SharedEngine {
         continue
       }
       try {
-        const outcome = await this.loadMod(def)
+        const outcome = await this.loadMod(def, { sys })
         if (outcome === 'loaded') res.succeeded.push(def.name)
         else res.pending.push(def.name)
       } catch (e) {
@@ -128,14 +135,21 @@ export class SharedEngine {
    * 单 Mod 加载时序（①-⑩，不含 settle）。
    * 返回 'loaded' | 'pending'；失败（校验 / 钩子 / 实例化 / 拦截器绑定）时完成回滚后抛错。
    */
-  private async loadMod(def: IMod, opts?: { announcePending?: boolean }): Promise<'loaded' | 'pending'> {
+  private async loadMod(
+    def: IMod,
+    opts?: { announcePending?: boolean; sys?: ISysOptions },
+  ): Promise<'loaded' | 'pending'> {
     const name = def.name
     const announcePending = opts?.announcePending !== false
     if (!this.ctx.store.hasMod(name)) this.ctx.store.registerMod(def)
     let failedTag: string | undefined
     try {
-      // 加载期形状校验（归属本 Mod）
+      // 加载期形状校验（归属本 Mod；sys: 目标名白名单在此校验）
       this.validateModShape(def)
+
+      // ②′ 组装系统级输入：args 按 Mod 记录（显式覆盖 / 未传沿用旧值）；env 由 resolver 取全局快照
+      const explicitArgs = opts?.sys?.modArgs?.[name]
+      if (explicitArgs !== undefined) this.ctx.store.setModArgs(name, explicitArgs)
 
       // ① 入口判定：外部依赖未满足 → Pending（不算失败、不触发钩子、不占标签）
       const missing = this.collectMissingDeps(def.serviceDefs.flatMap((sd) => sd.dependencies ?? []))
@@ -585,7 +599,7 @@ export class SharedEngine {
         const svc = this.ctx.store.getService(p.modName!, p.serviceTag!)
         if (!svc || svc.state !== MS.Loaded || !svc.active) missing.push(`${p.modName}.${p.serviceTag}`)
       }
-      // local 依赖由拓扑排序保证顺序，不参与入口判定
+      // local 依赖由拓扑排序保证顺序；sys: 引用为容器组装的本地值，永不缺失
     }
     return [...new Set(missing)]
   }
@@ -787,9 +801,18 @@ export class SharedEngine {
 
   /* ============================== 内部：DI resolver ============================== */
 
-  /** 把解析后的引用解析为真实实例（含可见性校验），注入 options */
+  /**
+   * 把解析后的引用解析为真实值，注入 options：
+   * - interface / mod / local → 服务 proxy（含可见性校验）；
+   * - sys:env / sys:args → 容器组装的只读上下文对象（非服务，永不失败）。
+   */
   private makeResolver(modName: string) {
-    return (parsed: ParsedDependency): IService => {
+    return (parsed: ParsedDependency): unknown => {
+      if (parsed.kind === 'sys') {
+        return parsed.sysTarget === 'env'
+          ? this.ctx.store.currentEnv()
+          : this.ctx.store.getModArgs(modName)
+      }
       if (parsed.kind === 'interface') {
         const owner = this.ctx.registry.findInterfaceOwner(parsed.interfaceTag!)
         if (!owner) {
@@ -837,7 +860,7 @@ export class SharedEngine {
       } else if (p.kind === 'mod') {
         const k = `${p.modName}.${p.serviceTag}`
         if (seedKeys.has(k)) out.push(k)
-      } else {
+      } else if (p.kind === 'interface') {
         for (const seedKey of seedKeys) {
           if (nodeByKey.get(seedKey)?.interfaceTag === p.interfaceTag) {
             out.push(p.interfaceTag!)
@@ -845,6 +868,7 @@ export class SharedEngine {
           }
         }
       }
+      // sys: 引用不构成服务间依赖边，不参与级联扫描
     }
     return out
   }
