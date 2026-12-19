@@ -34,22 +34,22 @@ export function createSysObserverMod(
   })
 
   class Observer {
-    constructor(options: { event: IEventService; sys: ISysService }) {
+    constructor(options: { eventService: IEventService; sysService: ISysService }) {
       for (const name of EVENT_NAMES) {
-        options.event.on(name, (payload) => {
+        options.eventService.on(name, (payload) => {
           recorder.timeline.push({ type: 'event', name, payload })
           if (opts.onEvent) return opts.onEvent(name, payload)
         })
       }
-      options.event.on('sys:ready', (p) => {
+      options.eventService.on('sys:ready', (p) => {
         recorder.mark(`sys:ready:${p.timestamp}`)
-        const r = opts.onReady?.(options.sys)
+        const r = opts.onReady?.(options.sysService)
         resolveTerminal('ready')
         return r
       })
-      options.event.on('sys:error', (p) => {
+      options.eventService.on('sys:error', (p) => {
         recorder.mark(`sys:error:${p.errors.length}/${p.aborted?.length ?? 0}`)
-        const r = opts.onError?.(p, options.sys)
+        const r = opts.onError?.(p, options.sysService)
         resolveTerminal('error')
         return r
       })
@@ -63,7 +63,7 @@ export function createSysObserverMod(
         {
           serviceTag: 'observer',
           serviceImpl: Observer,
-          dependencies: ['event=mod:runtime.eventService', 'sys=mod:runtime.sysService'],
+          dependencies: ['mod:runtime.eventService', 'mod:runtime.sysService'],
         },
       ],
     },

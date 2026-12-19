@@ -296,14 +296,14 @@ describe('integration/unload：失败回滚与 runtime 保护', () => {
   it('实例化期调用 sys.unloadMods 触发重入防护（对称于 loadMods）', async () => {
     const h = createHarness()
     class Reentrant implements IService {
-      constructor(options: { sys: { unloadMods(m: IMod[]): Promise<void> } }) {
-        void options.sys.unloadMods([])
+      constructor(options: { sysService: { unloadMods(m: IMod[]): Promise<void> } }) {
+        void options.sysService.unloadMods([])
       }
     }
     const mod = makeMod({
       name: 'reentrant-unload',
       serviceDefs: [
-        makeServiceDef({ serviceTag: 'svc', serviceImpl: Reentrant, dependencies: ['sys=mod:runtime.sysService'] }),
+        makeServiceDef({ serviceTag: 'svc', serviceImpl: Reentrant, dependencies: ['mod:runtime.sysService'] }),
       ],
     })
     const payload = await h.loadMods([mod]).then(

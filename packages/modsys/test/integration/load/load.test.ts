@@ -337,14 +337,14 @@ describe('integration/load：DI 校验、冲突预检与重入防护', () => {
   it('实例化期调用 sys.loadMods 触发重入防护：明确拒绝且状态错乱', async () => {
     const { h, recorder } = scenario()
     class Reentrant implements IService {
-      constructor(options: { sys: { loadMods(m: IMod[]): Promise<void> } }) {
-        void options.sys.loadMods([])
+      constructor(options: { sysService: { loadMods(m: IMod[]): Promise<void> } }) {
+        void options.sysService.loadMods([])
       }
     }
     const mod = makeMod({
       name: 'reentrant',
       serviceDefs: [
-        makeServiceDef({ serviceTag: 'svc', serviceImpl: Reentrant, dependencies: ['sys=mod:runtime.sysService'] }),
+        makeServiceDef({ serviceTag: 'svc', serviceImpl: Reentrant, dependencies: ['mod:runtime.sysService'] }),
       ],
     })
 

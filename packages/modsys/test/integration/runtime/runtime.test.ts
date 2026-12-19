@@ -161,21 +161,21 @@ describe('integration/runtime：服务契约面（IEventService / ISysService）
     const h = createHarness()
     const seen: string[] = []
     class EventFacade implements IService {
-      constructor(options: { event: IEventService }) {
+      constructor(options: { eventService: IEventService }) {
         const received: string[] = []
-        options.event.on('mod:loaded', () => {
+        options.eventService.on('mod:loaded', () => {
           received.push('on')
         })
-        const offOnce = options.event.once('mod:loaded', () => {
+        const offOnce = options.eventService.once('mod:loaded', () => {
           received.push('once')
         })
-        options.event.off('mod:loaded', () => {
+        options.eventService.off('mod:loaded', () => {
           received.push('never')
         })
-        options.event.clear('mod:pending')
-        seen.push(`count=${options.event.listenerCount('mod:loaded')}`)
+        options.eventService.clear('mod:pending')
+        seen.push(`count=${options.eventService.listenerCount('mod:loaded')}`)
         void offOnce()
-        void options.event.emit('mod:loaded', {
+        void options.eventService.emit('mod:loaded', {
           mod: { name: 'x', serviceDefs: [] } as IMod,
           instancedServices: {},
           timestamp: 0,
@@ -186,7 +186,7 @@ describe('integration/runtime：服务契约面（IEventService / ISysService）
     const mod = makeMod({
       name: 'facade',
       serviceDefs: [
-        makeServiceDef({ serviceTag: 'svc', serviceImpl: EventFacade, dependencies: ['event=mod:runtime.eventService'] }),
+        makeServiceDef({ serviceTag: 'svc', serviceImpl: EventFacade, dependencies: ['mod:runtime.eventService'] }),
       ],
     })
     const outcome = await h.loadMods([mod])
