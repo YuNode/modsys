@@ -1,7 +1,7 @@
 /**
  * actions.run-sys：runSys 引导入口。
  *
- * 纯引导（bootstrap）：构造 EventBus / Registry / Store → 构造三个用例 →
+ * 纯引导（bootstrap）：构造 EventBus / Registry / Store → 构造两个用例 →
  * 由 builtin-mods/runtime 组装 runtimeMod → **同步**前置加载 runtime（失败直接 throw，
  * 不纳入 sys:error 体系）→ 入队加载用户 Mods → 本批任务彻底结束后发出终态事件。
  *
@@ -16,7 +16,6 @@ import { SysStateStore } from '../../sys-state/store.js'
 import { SharedEngine, type SharedContext } from '../shared/index.js'
 import { createLoadModsUseCase, rejectReservedNames } from '../load-mods/index.js'
 import { createUnloadModsUseCase } from '../unload-mods/index.js'
-import { createReplaceModsUseCase } from '../replace-mods/index.js'
 import { assembleRuntimeMod } from '../../builtin-mods/runtime/index.js'
 import { makeErrorEntry, makeSysErrorPayload } from '../../utils/errors.js'
 import { now } from '../../utils/clock.js'
@@ -30,14 +29,13 @@ export function runSys(mods: IMod[], opts?: ISysOptions): void {
   const bus = createEventBus()
   const registry = new Registry()
   const store = new SysStateStore()
-  // 三个用例共用一条串行链：loadMods / unloadMods / replaceMods 互斥且完全串行
+  // 两个用例共用一条串行链：loadMods / unloadMods 互斥且完全串行
   const ctx: SharedContext = { bus, registry, store, queue: createQueue() }
 
   const loadMods = createLoadModsUseCase(ctx)
   const unloadMods = createUnloadModsUseCase(ctx)
-  const replaceMods = createReplaceModsUseCase(ctx)
 
-  const runtimeMod = assembleRuntimeMod({ bus, loadMods, unloadMods, replaceMods })
+  const runtimeMod = assembleRuntimeMod({ bus, loadMods, unloadMods })
 
   // 同步前置阶段：完整走加载时序并广播 mod:* / service:* 事件；工厂必须同步，失败直接 throw
   const engine = new SharedEngine(ctx)

@@ -26,7 +26,7 @@ export function createUnloadModsUseCase(ctx: SharedContext): UnloadModsUseCase {
   return (mods: IMod[]): Promise<UnloadBatchOutcome> => {
     if (isInsideInstantiation()) {
       throw new Error(
-        '[modsys] reentrant call: loadMods / unloadMods / replaceMods must not be invoked during service instantiation; use event callbacks instead',
+        '[modsys] reentrant call: loadMods / unloadMods must not be invoked during service instantiation; use event callbacks instead',
       )
     }
     return queue.enqueue(async () => {

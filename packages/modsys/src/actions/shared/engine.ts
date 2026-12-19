@@ -37,8 +37,8 @@ export interface SharedContext {
   registry: Registry
   store: SysStateStore
   /**
-   * 用例层共用的串行队列：loadMods / unloadMods / replaceMods 必须互斥且完全串行
-   * （《使用细节设计》「串行执行与并发调用」、替换机制契约条目 7）。
+ * 用例层共用的串行队列：loadMods / unloadMods 必须互斥且完全串行
+ * （《使用细节设计》「串行执行与并发调用」）。
    * 未显式提供时各用例退化为独立队列（仅推荐在隔离测试中使用）。
    */
   queue?: SerialQueue

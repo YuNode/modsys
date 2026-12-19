@@ -209,19 +209,6 @@ export interface ILoadModsOptions {
   sys?: ISysOptions
 }
 
-/** `replaceMods` 选项 */
-export interface IReplaceModsOptions {
-  /**
-   * 默认 false：阶段二失败时不恢复旧实现，直接 reject `SysErrorPayload`。
-   * true：在本任务内重新装载旧批（旧实例已销毁，是按定义重建，非状态恢复）。
-   */
-  rollbackOnFailure?: boolean
-  /** 透传 loadMods 的 strict：true 时新批残留 Pending 即视为失败 */
-  strict?: boolean
-  /** 系统级输入（可选）：仅作用于 newMods（旧批卸载不需要配置；回滚时沿用 store 中旧值） */
-  sys?: ISysOptions
-}
-
 /** `sys:error` 的 payload；`ISysService.loadMods` 失败时 reject 的也是它 */
 export type SysErrorPayload = ModEventMap['sys:error']
 
@@ -246,12 +233,6 @@ export interface ISysService {
    * 多 Mod 卸载按传入顺序处理，调用方需自行保证顺序（建议先卸依赖方）。
    */
   unloadMods(mods: IMod[]): Promise<void>
-  /**
-   * 串行替换：单任务内先 unload(oldMods) 再 loadMods(newMods, { strict })，内部顺序强制。
-   * 禁止在 service 实例化期间调用。失败语义见 IReplaceModsOptions；reject 值为 `SysErrorPayload`。
-   * 两阶段之间不执行 settle 扫描，任务彻底结束后统一执行一次。
-   */
-  replaceMods(oldMods: IMod[], newMods: IMod[], opts?: IReplaceModsOptions): Promise<void>
 }
 
 /**
@@ -305,8 +286,6 @@ export interface ModEventMap {
   'interceptor:bound': { modName: string; target: string; method: string | null; timestamp: number }
   /** 拦截器解绑（切面卸载 / 目标下线）；字段同上。详见《拦截器设计》 */
   'interceptor:unbound': { modName: string; target: string; method: string | null; timestamp: number }
-  /** 可选（MVP 可延后）：一次 replaceMods 完成的汇总事件。详见《替换机制设计》 */
-  'mod:replaced': { replaced: Array<{ from: IMod; to: IMod }>; timestamp: number }
   /** runSys(mods) 执行完成且全部 Mod（含 `runtime`）加载成功 */
   'sys:ready': { timestamp: number }
   /**

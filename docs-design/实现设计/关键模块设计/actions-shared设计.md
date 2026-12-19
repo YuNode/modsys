@@ -5,7 +5,7 @@
 
 ## 1. 职责与边界
 
-- **`engine.ts`**：一次 load / unload 的完整时序骨架——入口判定、校验、实例化 / 销毁、回滚、状态落库、事件时序；由 `actions/load-mods` / `actions/unload-mods` 用例驱动，也被 `actions/replace-mods` 复用（两阶段）。
+- **`engine.ts`**：一次 load / unload 的完整时序骨架——入口判定、校验、实例化 / 销毁、回滚、状态落库、事件时序；由 `actions/load-mods` / `actions/unload-mods` 用例驱动。
 - **`pending.ts`**：每次任务彻底结束后的 **settle 扫描**——服务自动激活 + waiting 拦截器绑定。
 - **`lifecycle.ts`**：`IModLifecycle` 钩子的统一调度与抛错语义（抛错 = 该 Mod 失败）。
 - **边界**：不做入队 / 排队（`utils/queue` 由用例使用）；不直接触碰 registry 的拦截栈三元结构（经 `di.registry` 提供的方法）；一切状态写入经 `sys-state` 的 store 接口；一切广播经 `events` 的等待型 `emit`。
@@ -118,7 +118,7 @@ async function loadBatch(mods, opts): Promise<BatchResult> {
 
 ## 6. settle 扫描 settle
 
-每次 load / unload 任务**彻底结束后**执行一次（`replaceMods` 亦不例外：两阶段之间不执行）。
+每次 load / unload 任务**彻底结束后**执行一次。
 
 1. **服务激活**：遍历 `store.findPending()`，依赖已满足者——
    - 若为级联 Pending（保留旧实例）：先 `registry.release` + emit `service:unloaded` + `store.dropServiceInstance`（先销毁旧实例）；
@@ -135,14 +135,11 @@ async function loadBatch(mods, opts): Promise<BatchResult> {
 - **卸载侧 ③′**：先公告（`mod:unloading`）再让行为失效——清空本 Mod 的拦截器记录（弹栈即时生效，已注入引用不再经过该拦截器，无需换 Proxy）。
 - **重绑**：目标被卸 / 替换后由 §6 第 2 步经 settle 重新绑定到新实例，`interceptor:bound` 重发。
 
-## 8. replaceMods 编排（用例与引擎的分工）
+## 8. 服务替换（已移除 / 待议）
 
-`actions/replace-mods` 用例入队后顺序调用 `engine.unloadBatch(old)` 与 `engine.loadBatch(new, { strict })`：
+`replaceMods` 用例已移除，引擎不提供替换专用编排：替换由宿主显式调用 unload / load 两个任务完成（事件与 settle 语义分别沿用各自任务）。
 
-- 阶段一严格等价 `unloadMods(old)`、阶段二严格等价 `loadMods(new, { strict })`；两阶段之间**不调用 settle**，任务彻底结束后统一调用一次；
-- 阶段一失败：`newMods` 计入 `aborted`，直接 reject；
-- 阶段二失败：默认 reject；`rollbackOnFailure:true` 时继续调用 `engine.loadBatch(old)` 重建旧批（旧实例已销毁，按定义重建）；
-- 事件复用既有 `mod:*` / `service:*` 流（可选 `mod:replaced` 由用例层追加）。
+候选的实例级热替换 `swapService`（只换实现、不换身份与契约）尚待设计，重点是 API 归属与权限控制；若落地，其引擎侧形态（实例级 Proxy 包装 vs 重新登记）需另行细化，见[服务替换设计](../../接口设计/服务替换设计.md)。
 
 ## 9. 调用契约（对其它模块的依赖）
 
@@ -183,7 +180,6 @@ async function loadBatch(mods, opts): Promise<BatchResult> {
 - 入口 Pending：`mod:pending` 恰一次、`missing` 正确、依赖满足后经 settle 自动激活（含先销毁旧实例）。
 - 卸载级联：第三方 Mod 转 Pending、`active=false`、标签释放；恢复路径；卸载失败回滚恢复依赖者。
 - 拦截器：绑定插入点（`mod:loaded` 前生效）、waiting → settle 绑定、切面卸载即失效、绑定失败归属切面 Mod。
-- replaceMods：两阶段、任务内无 settle、失败 / 回滚语义。
 - 幂等：`Loaded` / `Loading` / `Unloading` 重复请求零写入。
 - 串行：并发调用严格排队，无穿插。
 
@@ -192,5 +188,5 @@ async function loadBatch(mods, opts): Promise<BatchResult> {
 - [sys-state 设计](./sys-state设计.md)（store 接口与聚合，本文 §9 直接引用）
 - [模块划分方案](../模块划分方案.md) §3 / §6
 - [使用细节设计](../../接口设计/使用细节设计.md)（时序契约与状态机来源）
-- [拦截器设计](../../接口设计/拦截器设计.md) · [替换机制设计](../../接口设计/替换机制设计.md)
+- [拦截器设计](../../接口设计/拦截器设计.md) · [服务替换设计](../../接口设计/服务替换设计.md)
 - [设计总览](../../readme.md)

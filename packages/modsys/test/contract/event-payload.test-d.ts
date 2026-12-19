@@ -67,10 +67,3 @@ type _InterceptorBoundModName = Expect<Equal<ModEventMap['interceptor:bound']['m
 
 type _InterceptorUnboundMethod = Expect<Equal<ModEventMap['interceptor:unbound']['method'], string | null>>
 type _InterceptorUnboundTarget = Expect<Equal<ModEventMap['interceptor:unbound']['target'], string>>
-
-/* ------------------------------ mod:replaced ------------------------------ */
-
-type _ModReplacedList = Expect<
-  Equal<ModEventMap['mod:replaced']['replaced'], Array<{ from: IMod; to: IMod }>>
->
-type _ModReplacedTimestamp = Expect<Equal<ModEventMap['mod:replaced']['timestamp'], number>>

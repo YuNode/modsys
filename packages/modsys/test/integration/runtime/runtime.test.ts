@@ -7,7 +7,6 @@ import { SysStateStore } from '../../../src/sys-state/store.js'
 import { SharedEngine, type SharedContext } from '../../../src/actions/shared/index.js'
 import { createLoadModsUseCase } from '../../../src/actions/load-mods/index.js'
 import { createUnloadModsUseCase } from '../../../src/actions/unload-mods/index.js'
-import { createReplaceModsUseCase } from '../../../src/actions/replace-mods/index.js'
 import { assembleRuntimeMod } from '../../../src/builtin-mods/runtime/index.js'
 import { runSys } from '../../../src/actions/run-sys/index.js'
 import { createQueue } from '../../../src/utils/queue.js'
@@ -31,11 +30,10 @@ function bootstrap() {
   const ctx: SharedContext = { bus, registry, store, queue: createQueue() }
   const loadMods = createLoadModsUseCase(ctx)
   const unloadMods = createUnloadModsUseCase(ctx)
-  const replaceMods = createReplaceModsUseCase(ctx)
-  const runtimeMod = assembleRuntimeMod({ bus, loadMods, unloadMods, replaceMods })
+  const runtimeMod = assembleRuntimeMod({ bus, loadMods, unloadMods })
   const engine = new SharedEngine(ctx)
   engine.preloadRuntimeSync(runtimeMod)
-  return { bus, recorder, registry, store, ctx, loadMods, unloadMods, replaceMods, runtimeMod, engine }
+  return { bus, recorder, registry, store, ctx, loadMods, unloadMods, runtimeMod, engine }
 }
 
 /** 仅执行「同步前置加载」，用于验证 runtime 工厂必须同步的失败路径。 */
@@ -194,7 +192,7 @@ describe('integration/runtime：服务契约面（IEventService / ISysService）
     assert.deepEqual(seen, ['count=2', 'received=on'], 'once 退订后不触发；off/clear/listenerCount 语义正确')
   })
 
-  it('经 DI 注入的 ISysService 三方法透传用例并 resolve void', async () => {
+  it('经 DI 注入的 ISysService 两方法透传用例并 resolve void', async () => {
     const h = createHarness()
     const target = makeMod({
       name: 'target',
@@ -204,8 +202,6 @@ describe('integration/runtime：服务契约面（IEventService / ISysService）
 
     await h.sysService.loadMods([target])
     assert.ok(h.registry.getInstance('target.s'), 'loadMods 生效')
-    await h.sysService.replaceMods([target], [target])
-    assert.ok(h.registry.getInstance('target.s'), 'replaceMods 生效')
     await h.sysService.unloadMods([target])
     assert.equal(h.registry.getInstance('target.s'), undefined, 'unloadMods 生效')
     assert.ok(recorder.names().includes('mod:loaded') && recorder.names().includes('mod:unloaded'))
@@ -236,21 +232,4 @@ describe('integration/runtime：保留名与不可卸载', () => {
     assert.deepEqual(recorder.names(), [], '被拒绝的卸载请求不产生任何事件')
   })
 
-  it('replaceMods(old 含 runtime) 同按失败处理：newMods 未被尝试且计入 aborted', async () => {
-    const h = createHarness()
-    const recorder = recordEvents(h.bus)
-    const replacement = makeMod({
-      name: 'replacement',
-      serviceDefs: [makeServiceDef({ serviceTag: 's', serviceImpl: EchoService })],
-    })
-
-    const err = await h.replaceMods([h.runtimeMod], [replacement]).then(
-      () => null,
-      (e: any) => e,
-    )
-    assert.ok(err, 'replaceMods(old=[runtime]) 应 reject SysErrorPayload')
-    assert.equal(err.errors[0].modName, 'runtime')
-    assert.deepEqual(err.aborted, ['replacement'], '新批未被尝试，全部计入 aborted')
-    assert.deepEqual(recorder.names(), [], '没有任何 Mod 进入加载 / 卸载时序')
-  })
 })

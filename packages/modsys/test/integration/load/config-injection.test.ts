@@ -2,7 +2,7 @@
  * integration/load：配置设计落地——sys:env / sys:args 注入。
  *
  * 覆盖：双对象注入与只读冻结、探测环境优先、per-Mod 隔离、全局 env 同对象、
- * sys: 引用不产生 Pending、未传入参为空、卸载后重载沿用旧值、replaceMods 仅作用新批、
+ * sys: 引用不产生 Pending、未传入参为空、卸载后重载沿用旧值、
  * 非法 sys 目标加载期报错、runSys 第二参数透传。
  */
 import assert from 'node:assert/strict'
@@ -98,13 +98,6 @@ describe('integration/load：sys:env / sys:args 注入', () => {
     assert.deepEqual(rawOptions(h).cfg, { v: 'old' })
   })
 
-  it('replaceMods 的 sys 仅作用于新批并整体覆盖', async () => {
-    const h = createHarness()
-    const m = configMod()
-    await h.loadMods([m], { sys: { modArgs: { app: { v: 'old' } } } })
-    await h.replaceMods([m], [m], { sys: { modArgs: { app: { v: 'new' } } } })
-    assert.deepEqual(rawOptions(h).cfg, { v: 'new' })
-  })
 
   it('非法 sys 目标：加载期报错（reject SysErrorPayload，归属该 Mod）', async () => {
     const h = createHarness()

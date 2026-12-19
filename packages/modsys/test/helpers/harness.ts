@@ -11,10 +11,6 @@ import {
   createUnloadModsUseCase,
   type UnloadModsUseCase,
 } from '../../src/actions/unload-mods/index.js'
-import {
-  createReplaceModsUseCase,
-  type ReplaceModsUseCase,
-} from '../../src/actions/replace-mods/index.js'
 import { assembleRuntimeMod } from '../../src/builtin-mods/runtime/index.js'
 import { createQueue } from '../../src/utils/queue.js'
 import type { IMod, ISysService } from '../../src/types.js'
@@ -27,7 +23,6 @@ export interface Harness {
   engine: SharedEngine
   loadMods: LoadModsUseCase
   unloadMods: UnloadModsUseCase
-  replaceMods: ReplaceModsUseCase
   runtimeMod: IMod
   /** runtime 提供的 ISysService 代理（用于验证服务契约层） */
   sysService: ISysService
@@ -37,14 +32,13 @@ export function createHarness(): Harness {
   const bus = new EventBus()
   const registry = new Registry()
   const store = new SysStateStore()
-  // 与 runSys 一致：三个用例共用一条串行链
+  // 与 runSys 一致：两个用例共用一条串行链
   const ctx: SharedContext = { bus, registry, store, queue: createQueue() }
 
   const loadMods = createLoadModsUseCase(ctx)
   const unloadMods = createUnloadModsUseCase(ctx)
-  const replaceMods = createReplaceModsUseCase(ctx)
 
-  const runtimeMod = assembleRuntimeMod({ bus, loadMods, unloadMods, replaceMods })
+  const runtimeMod = assembleRuntimeMod({ bus, loadMods, unloadMods })
   // 与 runSys 相同：runtime 必须同步前置加载成功，否则测试无意义
   new SharedEngine(ctx).preloadRuntimeSync(runtimeMod)
 
@@ -59,7 +53,6 @@ export function createHarness(): Harness {
     engine: new SharedEngine(ctx),
     loadMods,
     unloadMods,
-    replaceMods,
     runtimeMod,
     sysService: sysEntry.proxy as unknown as ISysService,
   }
