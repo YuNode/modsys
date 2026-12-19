@@ -125,13 +125,20 @@ describe('integration/runtime：内置 runtime Mod 的前置同步加载', () =>
     assert.throws(() => preloadOnly(syncThrow), /boom/)
   })
 
-  it('runtime 不得声明拦截器：前置阶段直接 throw', () => {
-    const withInterceptor = makeMod({
+  it('runtime 不得声明代理（含过渡期 interceptors）：前置阶段直接 throw', () => {
+    const withProxy = makeMod({
+      name: 'runtime',
+      serviceDefs: [],
+      proxies: [{ mode: 'wrap', target: 'interface:IX', handler: () => async () => undefined }],
+    })
+    assert.throws(() => preloadOnly(withProxy), /must not declare proxies/)
+
+    const withLegacyInterceptor = makeMod({
       name: 'runtime',
       serviceDefs: [],
       interceptors: [{ target: 'interface:IX', handler: () => async () => undefined }],
     })
-    assert.throws(() => preloadOnly(withInterceptor), /must not declare interceptors/)
+    assert.throws(() => preloadOnly(withLegacyInterceptor), /must not declare proxies/)
   })
 
   it('runtime 生命周期钩子必须同步：异步钩子直接 throw', () => {

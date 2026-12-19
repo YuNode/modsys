@@ -2,8 +2,9 @@
  * di.registry：接口标签注册表 + 服务实例登记处 + 拦截栈管理。
  *
  * - 接口标签：占用 / 释放 / 冲突预检（先于实例化，不产生孤儿实例）/ 按标签取存活实例；
- * - 服务实例：`{ raw, stack, proxy }` 三元结构；proxy 为稳定 Proxy，stack 可变（弹栈即时生效）；
- * - 拦截 binding：切面侧持有已实例化的 handler（目标被替换后重绑时复用，仅更换包装对象）。
+ * - 服务实例：`{ raw, stack, proxy }` 三元结构；proxy 为稳定 Proxy，stack 与 replace 栈均可变（即时生效）；
+ * - 拦截 binding：切面侧持有已实例化的 handler（目标被替换后重绑时复用，仅更换包装对象）；
+ * - replace 声明表：同一 target 允许多个声明方叠加，currentImpl = 最后激活者（嵌套），全部移除即回落 raw。
  */
 
 import type { DependencyDesc, InterfaceTag, InterceptorHandler, IService } from '../../types.js'
@@ -48,16 +49,36 @@ export interface BindingRecord {
   handler: InterceptorHandler<any>
 }
 
+/** replace 声明记录：代理实例归声明方所有，随其卸载即时失效 */
+export interface ReplaceRecord {
+  /** `${aspectModName}|${targetKey}`，全局唯一且稳定 */
+  recordKey: string
+  aspectModName: string
+  /** 原始 target 描述（回滚 / 事件用） */
+  target: string
+  targetKey: string
+  /** 代理实现实例（物理对象，经稳定 proxy 的 getImpl 分派） */
+  impl: IService
+  /** store 侧记录键；绑定失败回滚 / 解绑时定位用 */
+  interceptorKey: string
+}
+
 interface TagOwner {
   key: string
   modName: string
   serviceTag: string
 }
 
+export function replaceKeyOf(aspectModName: string, targetKey: string): string {
+  return `${aspectModName}|${targetKey}`
+}
+
 export class Registry {
   private entries = new Map<string, AliveServiceEntry>()
   private bindings = new Map<string, BindingRecord>()
   private tagOwners = new Map<InterfaceTag, TagOwner>()
+  /** targetKey -> replace 记录（激活序，末尾为最外层） */
+  private replaces = new Map<string, ReplaceRecord[]>()
 
   /* ------------------------------ 接口标签 ------------------------------ */
 
@@ -117,6 +138,7 @@ export class Registry {
       modName,
       serviceTag,
       getHandlers: () => this.activeHandlersOf(key),
+      getImpl: () => this.currentImplOf(key),
     })
     this.entries.set(key, entry)
     return entry.proxy
@@ -183,5 +205,49 @@ export class Registry {
 
   listBindingsOfAspect(modName: string): BindingRecord[] {
     return [...this.bindings.values()].filter((b) => b.aspectModName === modName)
+  }
+
+  /* ------------------------------ replace 声明表 ------------------------------ */
+
+  /**
+   * 登记 replace 声明：返回 recordKey。同一声明方对同一 target 重复登记会覆盖旧记录
+   * （引擎侧 key 唯一，正常路径不会发生；防御性处理避免叠加出幽灵层）。
+   */
+  pushReplace(record: Omit<ReplaceRecord, 'recordKey'>): string {
+    const recordKey = replaceKeyOf(record.aspectModName, record.targetKey)
+    const list = this.replaces.get(record.targetKey) ?? []
+    const idx = list.findIndex((r) => r.recordKey === recordKey)
+    if (idx >= 0) list.splice(idx, 1)
+    list.push({ ...record, recordKey })
+    this.replaces.set(record.targetKey, list)
+    return recordKey
+  }
+
+  /** 移除指定 replace 记录（声明方卸载 / 回滚）：返回被移除记录（不存在则 undefined） */
+  popReplace(recordKey: string): ReplaceRecord | undefined {
+    for (const [targetKey, list] of this.replaces) {
+      const idx = list.findIndex((r) => r.recordKey === recordKey)
+      if (idx < 0) continue
+      const [removed] = list.splice(idx, 1)
+      if (list.length === 0) this.replaces.delete(targetKey)
+      return removed
+    }
+    return undefined
+  }
+
+  /** 当前生效实现：无 replace 时为物理实例本身（不改变既有行为） */
+  currentImplOf(targetKey: string): IService {
+    const entry = this.entries.get(targetKey)
+    if (!entry) throw new Error(`[modsys] cannot resolve impl of unknown service "${targetKey}"`)
+    const list = this.replaces.get(targetKey)
+    return list && list.length > 0 ? list[list.length - 1].impl : entry.raw
+  }
+
+  listReplacesOfAspect(modName: string): ReplaceRecord[] {
+    const result: ReplaceRecord[] = []
+    for (const list of this.replaces.values()) {
+      for (const r of list) if (r.aspectModName === modName) result.push(r)
+    }
+    return result
   }
 }

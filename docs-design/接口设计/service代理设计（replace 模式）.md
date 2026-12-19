@@ -1,7 +1,7 @@
-# 代理与实现替换设计（proxies）
+# service代理设计（replace 模式）
 
-> 状态：**设计稿（未实现）**。本文件合并两件事：① `replaceMods` 移除后的替换现状；② 用统一的 **`IMod.proxies` 家族**（`wrap` / `replace` 两种模式）承接原「实例级热替换 swapService」场景。
-> 关联：[外部接口和基本使用设计](./外部接口和基本使用设计.md) · [拦截器设计](./拦截器设计.md) · [使用细节设计](./使用细节设计.md)
+> 状态：**已实现**（types / aop / registry / store / engine / 测试均已落地，188 个用例全绿）。本文件合并两件事：① `replaceMods` 移除后的替换现状；② 用统一的 **`IMod.proxies` 家族**（`wrap` / `replace` 两种模式）承接原「实例级热替换 swapService」场景。本文聚焦 **replace 分支**；wrap 分支（原拦截器）见《service代理设计（wrap 模式）》。
+> 关联：[外部接口和基本使用设计](./外部接口和基本使用设计.md) · [service代理设计（wrap 模式）（wrap）](./service代理设计（wrap 模式）.md) · [使用细节设计](./使用细节设计.md)
 
 ## 1. 背景
 
@@ -77,8 +77,8 @@ export interface IMod {
   lifecycle?: IModLifecycle
   /** 本 Mod 声明的代理（wrap / replace）；启用 / 停用 = loadMods / unloadMods */
   proxies?: IProxyDef[]
-  /** @deprecated 过渡期字段：内部归一化为 mode:'wrap'，与 proxies 按声明序合并 */
-  interceptors?: IProxyDef[]
+  /** @deprecated 过渡期字段：内部归一化为 mode:'wrap'（IInterceptorDef 即 wrap 分支），与 proxies 按声明序合并（proxies 在前） */
+  interceptors?: IInterceptorDef[]
   metadata?: Record<string, any>
 }
 ```
@@ -112,9 +112,9 @@ export interface IMod {
 
 ## 5. 事件
 
-- `proxy:bound`：`{ modName, target, mode, method: string | null, timestamp }`
-- `proxy:unbound`：同上（切面卸载 / 目标下线）
-- 过渡期 `interceptor:bound` / `interceptor:unbound` 作为 `wrap` 模式的别名保留一个版本周期，payload 兼容（无 `mode` 时视为 `wrap`）。
+- `proxy:bound`：`{ modName, target, mode, method: string | null, timestamp }`；`wrap` 且 `method: null` 表示全方法模式，`replace` 恒为 `null`
+- `proxy:unbound`：同上（声明方卸载 / wrap 目标下线；replace 不随目标下线失效）
+- **命名一次性收拢**：本次实现直接以 `proxy:*` 为唯一事件名，未保留 `interceptor:*` 别名事件（旧字段 `interceptors` 保留过渡，归一化为 wrap 后照常触发 `proxy:*`）。
 
 ## 6. 授权与安全
 
@@ -122,19 +122,20 @@ export interface IMod {
 - **预留扩展**（不在 MVP）：宿主白名单（`runSys` / 加载选项声明允许 replace 的目标集合）、目标方声明可替换（`swappable` / 允许名单）；
 - **明确非目标**：不防御已获加载权的恶意 / 粗心 Mod——这与现有 DI 可见性模型同级。
 
-## 7. 迁移（interceptors → proxies）
+## 7. 实施记录（已落地）
 
-一次性机械迁移，影响面：
+1. `types.ts`：新增 `ProxyMode` / `IProxyDef`（判别联合）与 `IMod.proxies`；`IInterceptorDef` 保留为 wrap 分支并标 `@deprecated`；`ModEventMap` 增加 `proxy:bound` / `proxy:unbound`；
+2. `runtime-support/aop`：新增 `proxy.ts`（`normalizeProxies` 归一化 + 判别守卫）；`interceptor.ts` 的 `createServiceProxy` 增加可选 `getImpl()`（缺省恒为 raw，无行为变化），调用 receiver / 属性透传 / `ctx.target` 均取当前实现；
+3. `di.registry`：新增 replace 声明表（`targetKey -> ReplaceRecord[]`，激活序，末尾最外层），`currentImplOf(key)` 供稳定 Proxy 实时分派；`registerInstance` 注入 `getImpl`；
+4. `sys-state/store`：`InterceptorRecord` 增加 `mode` 字段；`ModRecord.proxies` 保存归一化声明；记录键仍由 `interceptorKeyOf(target, method, seq)` 生成（seq = 归一化下标）；
+5. `actions/shared/engine.ts`：`bindInterceptors` → `bindProxies` / `bindOneProxy`（wrap / replace 分派）+ `bindReplace`；卸载 ③′ 按 mode 弹栈或移除声明；settle 按 mode 重绑；校验覆盖 `proxies`（含字段匹配）；`runtime` 不得声明 `proxies`；
+6. 测试：`test/integration/proxy/replace.test.ts` 新增 9 例（动态生效 / 引用稳定 / 属性透传 / 回落 / 嵌套 / waiting-settle / 失败归属 / options 组装 / `mod:` target / wrap 共存）；既有 `interceptor` 集成测试仅迁移事件名，行为断言不变。
 
-1. `types.ts`：`IInterceptorDef` → `IProxyDef`（判别联合）；`IMod.interceptors` → `proxies`（保留旧字段过渡）；
-2. `runtime-support/aop`：`parseInterceptorTarget` 等更名（内部可保留别名导出）；
-3. `actions/shared/engine.ts`：绑定 / 解绑、waiting 重绑、`collectMissingDeps` 忽略逻辑按 mode 分支；新增 replace 解析层与声明表；
-4. `events` / `ModEventMap`：`proxy:bound` / `proxy:unbound`（旧名别名）；
-5. 测试与文档：`integration/interceptor` → `integration/proxy`（按模式分组）；《拦截器设计》更名为《代理设计》，wrap 细则并入；《测试设计》§7.9 同步。
+**命名说明**：内部结构（`InterceptorRecord` / `interceptorKeyOf` / `findWaitingInterceptors` 等）暂保留原名，仅对外契约收拢到 proxies 家族；后续可另行清理内部命名。
 
 ## 8. MVP 边界与非目标
 
-- **必须**：`wrap` 归一化到新接口；`replace` 全局解析替换（含嵌套、waiting、回落）；`proxy:*` 事件；测试与文档同步。
+- **必须**：`wrap` 归一化到新接口；`replace` 全局解析替换（含嵌套、waiting、回落）；`proxy:*` 事件；测试与文档同步。**（已全部完成）**
 - **延后**：权限白名单；`serviceInterfaceTag` 契约形状校验；`scope` 局部模式（首版只做全局）。
 - **非目标**：事务语义 / 失败回滚；防止已加载 Mod 的滥用。
 

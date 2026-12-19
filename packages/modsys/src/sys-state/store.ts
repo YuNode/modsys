@@ -6,8 +6,9 @@
  * - 每次写入 = 迁移校验 → 应用变更 → 重算所属 Mod 聚合，一次完成（基于完全串行假设，无锁）。
  */
 
-import type { IMod, IService, ModStatus } from '../types.js'
+import type { IMod, IService, ModStatus, ProxyMode } from '../types.js'
 import { ModStatus as MS } from '../types.js'
+import { normalizeProxies, type NormalizedProxyDef } from '../runtime-support/aop/proxy.js'
 import { aggregate, assertTransition, canTransition, type InterceptorState } from './state-machine.js'
 import { probeEnv } from '../utils/env.js'
 
@@ -29,8 +30,13 @@ export interface InterceptorRecord {
   modName: string
   target: string
   method: string | null
+  /** wrap=调用链包装；replace=解析层替换（method 恒为 null） */
+  mode: ProxyMode
   state: InterceptorState
-  /** 绑定成功后写入的 registry bindingKey（供卸载弹栈定位） */
+  /**
+   * 绑定成功后写入的定位键：wrap → registry bindingKey；replace → registry replace recordKey。
+   * 卸载 / 回滚据此弹栈或移除声明。
+   */
   bindingKey?: string
 }
 
@@ -39,6 +45,8 @@ export interface ModRecord {
   def: IMod
   state: ModStatus
   services: Map<string, ServiceRecord>
+  /** 归一化代理声明（proxies + 过渡期 interceptors，按合并序） */
+  proxies: NormalizedProxyDef[]
   interceptors: Map<string, InterceptorRecord> // key = interceptorKeyOf(target, method, seq)
   /** 钩子失败等 Mod 级失败的强制标记；重新加载开始时清除 */
   forcedError?: unknown
@@ -171,18 +179,20 @@ export class SysStateStore {
         active: false,
       })
     }
+    const proxies = normalizeProxies(def)
     const interceptors = new Map<string, InterceptorRecord>()
-    for (let i = 0; i < (def.interceptors ?? []).length; i++) {
-      const idef = def.interceptors![i]
-      const key = interceptorKeyOf(idef.target, idef.method ?? null, i)
+    for (let i = 0; i < proxies.length; i++) {
+      const pd = proxies[i]
+      const key = interceptorKeyOf(pd.target, pd.method ?? null, i)
       interceptors.set(key, {
         modName: def.name,
-        target: idef.target,
-        method: idef.method ?? null,
+        target: pd.target,
+        method: pd.method ?? null,
+        mode: pd.mode,
         state: 'waiting',
       })
     }
-    const rec: ModRecord = { name: def.name, def, state: MS.Unloaded, services, interceptors }
+    const rec: ModRecord = { name: def.name, def, state: MS.Unloaded, services, interceptors, proxies }
     this.mods.set(def.name, rec)
     this.recompute(rec)
     return rec

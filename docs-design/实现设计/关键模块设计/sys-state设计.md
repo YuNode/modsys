@@ -1,7 +1,7 @@
 
 # sys-state 设计
 
-> 归属：[实现设计](../README.md) · 上游：[模块划分方案](../模块划分方案.md)（§3 模块清单、§5 分层）、[使用细节设计](../../接口设计/使用细节设计.md)、[拦截器设计](../../接口设计/拦截器设计.md)
+> 归属：[实现设计](../README.md) · 上游：[模块划分方案](../模块划分方案.md)（§3 模块清单、§5 分层）、[使用细节设计](../../接口设计/使用细节设计.md)、[service代理设计（wrap 模式）](../../接口设计/service代理设计（wrap 模式）.md)
 > 范围：细化 `src/sys-state/` 的两个文件——`store.ts`（运行时状态的唯一事实源）与 `state-machine.ts`（状态迁移与聚合的纯计算）。不涉及时序编排、事件与 DI（分别在 `actions/shared` 与 `runtime-support`）。
 
 ## 1. 职责与边界
@@ -34,17 +34,19 @@ interface ServiceRecord {
 }
 
 /**
- * 拦截器状态（切面专用，独立于 ModStatus 六态）：
+ * 代理记录状态（wrap / replace 共用，独立于 ModStatus 六态）：
  * - waiting：目标未加载 / 依赖未满足，等待绑定；不算失败、不拉低 Mod 聚合
- * - active：已绑定到目标实例（handler 由 registry 侧持有，store 不存）
+ * - active：已绑定（wrap 栈内 / replace 声明表内）
  */
 type InterceptorState = 'waiting' | 'active'
 
 interface InterceptorRecord {
-  modName: string            // 切面 Mod
+  modName: string            // 声明方 Mod
   target: string             // 'interface:IXxx' 或 'mod:<modName>.<serviceTag>'
-  method: string | null      // null = 全方法模式
+  method: string | null      // null = wrap 全方法模式 / replace 恒为 null
+  mode: 'wrap' | 'replace'   // 模式（决定解绑方式：弹栈 vs 移除声明）
   state: InterceptorState
+  bindingKey?: string        // wrap=registry bindingKey；replace=registry recordKey
 }
 
 interface ModRecord {
@@ -52,13 +54,14 @@ interface ModRecord {
   def: IMod
   state: ModStatus
   services: Map<string, ServiceRecord>          // key = serviceTag
-  interceptors: Map<string, InterceptorRecord>  // key = `${target}#${method ?? '*'}`
+  proxies: NormalizedProxyDef[]                // normalizeProxies(def)：proxies + 过渡 interceptors
+  interceptors: Map<string, InterceptorRecord>  // key = interceptorKeyOf(target, method, seq)
 }
 ```
 
 - 不保存依赖解析结果：依赖关系由 `graph` 按需解析，避免缓存与真实绑定不一致；如确需诊断快照，可另存只读副本，不参与判定。
 - `def` 必须保存，供 `Error` 重试与 `Pending` 自动激活时重建实例。
-- 拦截器的 `handler` 与 `{ raw, stack, proxy }` 三元结构由 `runtime-support/di/registry` 持有；store 只记 `waiting / active` 状态，不复制调用链（目标替换后重绑时由 registry 复用已实例化的 handler）。
+- 代理的运行时物（wrap 的 `handler`、replace 的代理实例）与 `{ raw, stack, proxy }` 三元结构、replace 声明表均由 `runtime-support/di/registry` 持有；store 只记 `waiting / active` 状态与定位键，不复制调用链（wrap 目标下线下沉后由 registry 复用已实例化的 handler 重绑；replace 不随目标下线失效）。
 
 ## 3. store.ts
 
@@ -74,7 +77,7 @@ export interface SysStateStore {
   listServices(modName: string): ServiceRecord[]
   /** settle 扫描用：所有仍处 pending 的服务 */
   findPending(): ServiceRecord[]
-  /** settle 扫描用：所有 waiting 的拦截器（目标 / 依赖已就绪者将被绑定） */
+  /** settle 扫描用：所有 waiting 的代理（目标 / 依赖已就绪者将按 mode 绑定） */
   findWaitingInterceptors(): InterceptorRecord[]
 
   // 写入（每次调用都是一次完整提交）
@@ -88,9 +91,10 @@ export interface SysStateStore {
   markServicePending(modName: string, tag: string, missing: string[]): void   // 初始 pending（入口判定未满足，无实例）
   markServiceCascaded(modName: string, tag: string, missing: string[]): void    // Loaded -> pending（保留实例、active=false）
   dropServiceInstance(modName: string, tag: string): void  // 销毁 / 重建前清理实例引用
-  markInterceptorBound(modName: string, key: string): void   // waiting -> active（key = `${target}#${method ?? '*'}`）
+  markInterceptorBound(modName: string, key: string, bindingKey?: string): void // waiting -> active（wrap=bindingKey / replace=recordKey）
+  resetInterceptorWaiting(modName: string, key: string): void  // 目标下线：active -> waiting（wrap）
   removeInterceptor(modName: string, key: string): void      // 解绑 / 目标下线时移除记录
-  clearInterceptors(modName: string): void                   // 卸载时清空该 Mod 的全部拦截器记录
+  clearInterceptors(modName: string): void                   // 卸载时清空该 Mod 的全部代理记录
 }
 ```
 
@@ -135,7 +139,7 @@ export function assertTransition(from: ModStatus, to: ModStatus): void  // 非�
 
 - `loading` / `unloading` 期间不接受二次迁移：这由串行队列与用例层幂等判断保证，迁移表不再单列。
 - 服务级与 Mod 级共用本表；迁移的**对象**由调用方指定（某服务或整个 Mod），语义一致。
-- 拦截器的 `waiting ↔ active` 不在本表内：它是独立两态，变更经 store 写入方法（`markInterceptorBound` / `removeInterceptor`）完成，合法性内联校验（仅 waiting → active 单向；解绑即移除记录）。
+- 代理记录的 `waiting ↔ active` 不在本表内：它是独立两态（wrap / replace 共用），变更经 store 写入方法（`markInterceptorBound` / `resetInterceptorWaiting` / `removeInterceptor`）完成，合法性内联校验（仅 waiting → active 单向；解绑即移除记录）。
 
 ### 4.2 聚合
 
@@ -153,17 +157,17 @@ const RANK: Record<ModStatus, number> = {
 
 export interface AggregateInput {
   serviceStates: ModStatus[]
-  interceptorStates: InterceptorState[]
+  proxyStates: InterceptorState[]   // wrap / replace 记录同构参与聚合
 }
 
 export function aggregate(input: AggregateInput): ModStatus {
-  const { serviceStates, interceptorStates } = input
-  const liveCount = serviceStates.length + interceptorStates.length
+  const { serviceStates, proxyStates } = input
+  const liveCount = serviceStates.length + proxyStates.length
   if (liveCount === 0) return 'unloaded'
-  // 拦截器 active / waiting 均视为已就绪（waiting 不降级），等价按 loaded 参与聚合
+  // 代理 active / waiting 均视为已就绪（waiting 不降级），等价按 loaded 参与聚合
   const states: ModStatus[] = [
     ...serviceStates,
-    ...interceptorStates.map(() => 'loaded' as ModStatus),
+    ...proxyStates.map(() => 'loaded' as ModStatus),
   ]
   return states.reduce((a, b) => (RANK[b] > RANK[a] ? b : a))
 }
@@ -179,7 +183,7 @@ export function aggregate(input: AggregateInput): ModStatus {
 3. **级联 Pending**：`markServiceCascaded(rec, missing)`：状态转 `pending`、`active=false`、**保留 instance**；同时由 registry 释放标签、引擎广播 `mod:pending`（按 Mod 去重）。
 4. **自动激活**：`findPending()` 筛出候选 → 引擎先 `dropServiceInstance`（销毁旧实例、广播 `service:unloaded`）→ `beginServiceLoad` 重走加载时序。
 5. **幂等**：用例层在入队后先查状态——`loaded` / `loading` / `unloading` 直接返回，不调用任何写入；`error` / `pending` / `unloaded` 才进入加载。
-6. **切面 Mod**：`registerMod(def)` 顺带把 `def.interceptors` 登记为 `waiting` → 引擎绑定成功后 `markInterceptorBound`（→ `active`）；目标被卸 / 替换时 `removeInterceptor`，目标重载后经 settle 重绑；卸载时 `clearInterceptors`。纯切面 Mod 全程无服务写入，聚合完全由拦截器状态决定。
+6. **切面 Mod**：`registerMod(def)` 顺带把归一化 `proxies`（含过渡 `interceptors`）登记为 `waiting` → 引擎绑定成功后 `markInterceptorBound`（→ `active`）；wrap 目标被卸时 `resetInterceptorWaiting` / `removeInterceptor`，目标重载后经 settle 重绑；replace 不随目标下线失效；卸载时逐条弹栈 / 移除声明并 `removeInterceptor`。纯切面 Mod 全程无服务写入，聚合完全由代理记录状态决定。
 7. **初始 Pending**：入口判定未满足 → `markServicePending(mod, tag, missing)`（无实例）→ Mod 聚合 `pending` 并发 `mod:pending`；依赖满足后由 settle 走 `beginServiceLoad` 重走加载时序。
 
 ## 6. 边界决策

@@ -93,7 +93,7 @@ describe('integration/interceptor：绑定时机与 waiting', () => {
       'mod:loading',
       'onModLoading',
       'onModLoaded',
-      'interceptor:bound',
+      'proxy:bound',
       'mod:loaded',
     ])
   })
@@ -115,7 +115,7 @@ describe('integration/interceptor：绑定时机与 waiting', () => {
       'mod:loading',
       'service:loaded',
       'mod:loaded',
-      'interceptor:bound',
+      'proxy:bound',
     ])
     assert.equal(await proxyOf(h).hello('bob'), 'X:hello bob')
   })
@@ -137,7 +137,7 @@ describe('integration/interceptor：绑定时机与 waiting', () => {
     ])
 
     await h.loadMods([targetMod(), asp])
-    assert.equal(recorder.names().filter((n) => n === 'interceptor:bound').length, 0, '依赖未满足保持 waiting')
+    assert.equal(recorder.names().filter((n) => n === 'proxy:bound').length, 0, '依赖未满足保持 waiting')
 
     const token = makeMod({
       name: 'auth',
@@ -155,7 +155,7 @@ describe('integration/interceptor：绑定时机与 waiting', () => {
     })
     await h.loadMods([token])
     assert.equal(injected, 'v1', '绑定时 options 按 dependencies 组装注入')
-    assert.equal(recorder.names().filter((n) => n === 'interceptor:bound').length, 1)
+    assert.equal(recorder.names().filter((n) => n === 'proxy:bound').length, 1)
   })
 })
 
@@ -183,7 +183,7 @@ describe('integration/interceptor：绑定失败归属切面 Mod', () => {
     )
     assert.ok(payload)
     assert.equal(payload.errors[0].modName, 'bad-aspect')
-    assert.ok(!recorder.names().includes('interceptor:bound'))
+    assert.ok(!recorder.names().includes('proxy:bound'))
     assert.deepEqual(segment(recorder, 'mod:loading', 2), [
       'mod:loading',
       'onModLoading',
@@ -216,7 +216,7 @@ describe('integration/interceptor：绑定失败归属切面 Mod', () => {
     assert.equal(payload.errors[0].modName, 'partial')
 
     const names = recorder.names()
-    assert.deepEqual(names, ['mod:loading', 'service:loaded', 'mod:loaded', 'mod:loading', 'interceptor:bound', 'mod:error'])
+    assert.deepEqual(names, ['mod:loading', 'service:loaded', 'mod:loaded', 'mod:loading', 'proxy:bound', 'mod:error'])
     const entry = h.registry.getInstance(TARGET_KEY)!
     assert.equal(entry.stack.length, 0, '已绑定项被回退')
     assert.equal(await proxyOf(h).hello('bob'), 'hello bob')
@@ -264,7 +264,7 @@ describe('integration/interceptor：解绑与重绑', () => {
     await h.loadMods([targetMod(), asp])
 
     const calls: string[] = []
-    h.bus.on('interceptor:unbound', () => {
+    h.bus.on('proxy:unbound', () => {
       calls.push(proxyOf(h).hello('bob'))
     })
 
@@ -272,7 +272,7 @@ describe('integration/interceptor：解绑与重绑', () => {
     assert.deepEqual(outcome.succeeded, ['aspect'])
     assert.deepEqual(segment(recorder, 'mod:unloading'), [
       'mod:unloading',
-      'interceptor:unbound',
+      'proxy:unbound',
       'onModUnloading',
       'onModUnloaded',
       'mod:unloaded',
@@ -300,7 +300,7 @@ describe('integration/interceptor：解绑与重绑', () => {
     await h.unloadMods([targetMod()])
     assert.deepEqual(recorder.names(), [
       'mod:unloading',
-      'interceptor:unbound',
+      'proxy:unbound',
       'service:unloaded',
       'mod:unloaded',
     ])
@@ -310,7 +310,7 @@ describe('integration/interceptor：解绑与重绑', () => {
       'mod:loading',
       'service:loaded',
       'mod:loaded',
-      'interceptor:bound',
+      'proxy:bound',
     ])
     assert.equal(factories, 1, '重绑复用已实例化的 handler，不重新调用工厂')
     assert.equal(await proxyOf(h).hello('bob'), 'R:hello bob')
@@ -341,7 +341,7 @@ describe('integration/interceptor：工厂形态与目标形态', () => {
       'mod:loading',
       'onModLoading',
       'onModLoaded',
-      'interceptor:bound',
+      'proxy:bound',
       'mod:loaded',
     ])
   })
@@ -362,7 +362,7 @@ describe('integration/interceptor：工厂形态与目标形态', () => {
     assert.ok(payload)
     assert.equal(payload.errors[0].modName, 'bad-return')
     assert.match(String(payload.errors[0].error), /must return a function/)
-    assert.ok(!recorder.names().includes('interceptor:bound'))
+    assert.ok(!recorder.names().includes('proxy:bound'))
     assert.equal(h.registry.getInstance(TARGET_KEY)!.stack.length, 0, '栈无残留')
     assert.equal(await proxyOf(h).hello('bob'), 'hello bob', '目标不受影响')
   })
@@ -379,7 +379,7 @@ describe('integration/interceptor：工厂形态与目标形态', () => {
     const outcome = await h.loadMods([targetMod(), asp])
     assert.deepEqual(outcome.succeeded, ['target', 'mod-target'])
     assert.equal(await proxyOf(h).hello('bob'), 'X:hello bob')
-    assert.equal(payloadOf(recorder, 'interceptor:bound').target, 'mod:target.echo')
+    assert.equal(payloadOf(recorder, 'proxy:bound').target, 'mod:target.echo')
   })
 })
 

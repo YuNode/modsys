@@ -14,8 +14,8 @@
 
 | 文件 | 主要导出 | 职责 |
 | --- | --- | --- |
-| `engine.ts` | `loadBatch(mods, opts)` / `unloadBatch(mods)` | 加载 / 卸载时序骨架；内部含 `rollbackLoad` / `rollbackUnload` / `bindInterceptors` |
-| `pending.ts` | `settle(ctx)` | settle 扫描（服务激活 + 拦截器绑定） |
+| `engine.ts` | `loadBatch(mods, opts)` / `unloadBatch(mods)` | 加载 / 卸载时序骨架；内部含 `rollbackLoad` / `rollbackUnload` / `bindProxies` / `bindReplace` |
+| `pending.ts` | `settle(ctx)` | settle 扫描（服务激活 + waiting 代理重绑） |
 | `lifecycle.ts` | `callHook(mod, name, ...args)` | 钩子调用与抛错语义 |
 | `index.ts` | 聚合 | 仅供 `actions/*` 包内引用 |
 
@@ -46,8 +46,8 @@ interface BatchResult {
 | ⑥ | 汇总实例记录 | 供 ⑦⑧ payload 使用 |
 | ⑦ | 逐个 emit `service:loaded` | 每实例一次 |
 | ⑧ | `onModLoaded(mod, instancedServices)` | 抛错 → 失败路径 |
-| ⑧′ | **拦截器绑定** | `bindInterceptors(def)`：目标已就绪的 waiting 拦截器逐个绑定（见 §7）；任一步失败 → 失败路径 |
-| ⑨ | 写 `Loaded` + emit `mod:loaded` | store 聚合并写回（服务全 `Loaded` 且拦截器 `active`/`waiting`） |
+| ⑧′ | **代理绑定** | `bindProxies(def)`：wrap 压栈、replace 登记声明表（见 §7）；任一步失败 → 失败路径 |
+| ⑨ | 写 `Loaded` + emit `mod:loaded` | store 聚合并写回（服务全 `Loaded` 且代理 `active`/`waiting`） |
 | ⑩ | — | settle 扫描不在引擎内；由用例在本任务结束后统一调用一次（见 §6） |
 
 **strict 语义**：全部处理完后，若 `result.pending` 非空且 `opts.strict`，引擎把它作为失败条目返回（无具体失败服务的 `error`，归属发起调用），用例据此 reject。默认 `strict:false` 时正常返回。
@@ -58,7 +58,7 @@ async function loadBatch(mods, opts): Promise<BatchResult> {
   for (let i = 0; i < mods.length; i++) {
     const def = mods[i]
     if (isIdle(def.name)) continue                       // 幂等兜底（用例层已判）
-    store.registerMod(def)                               // 空壳；def.interceptors 一并登记 waiting
+    store.registerMod(def)                               // 空壳；归一化 def.proxies（含过渡 interceptors）一并登记 waiting
     try {
       const missing = checkEntryDeps(def)
       if (missing.length) { /* ① markServicePending + emit mod:pending */ continue }
@@ -69,7 +69,7 @@ async function loadBatch(mods, opts): Promise<BatchResult> {
       const instanced = collectInstances(def.name)
       emitEach('service:loaded', ...)
       await callHook(def, 'onModLoaded', def, instanced)
-      await bindInterceptors(def)                        // ⑧′
+      await bindProxies(def)                              // ⑧′
       store.markModLoaded(def.name)                      // ⑨（聚合由 store 重算）
       emitSync('mod:loaded', { mod: def, instancedServices: instanced, timestamp: now() })
       res.succeeded.push(def.name)
@@ -107,7 +107,7 @@ async function loadBatch(mods, opts): Promise<BatchResult> {
 | ① | 置 `Unloading` | `store.beginServiceUnload`（逐服务） |
 | ② | 依赖闭包扫描 | `graph.dependentsClosure(tags)`（被依赖边）+ `registry` 接口引用反查，收集全部直接 / 间接依赖者 → 逐服务 `store.markServiceCascaded(mod, tag, missing)`（保留实例、`active=false`）+ `registry.release(tag)`；**按 Mod 去重** emit `mod:pending` |
 | ③ | emit `mod:unloading` | 等待型 |
-| ③′ | **拦截器解绑** | `store.clearInterceptors(def.name)`（本 Mod 声明的拦截器随卸载失效；作用于其它目标的拦截器由所属切面 Mod 各自清理） |
+| ③′ | **代理解绑** | 遍历本 Mod 代理记录：wrap 弹栈、replace 移除声明（`registry.popReplace`）；随后 emit `proxy:unbound` |
 | ④ | `onModUnloading(mod)` | 抛错 → 失败路径 |
 | ⑤ | 逆序销毁实例 | `store.dropServiceInstance(mod, tag)` + `registry.release(tag)` + emit `service:unloaded` |
 | ⑥ | `onModUnloaded(mod, instancedServices)` | — |
@@ -124,28 +124,27 @@ async function loadBatch(mods, opts): Promise<BatchResult> {
    - 若为级联 Pending（保留旧实例）：先 `registry.release` + emit `service:unloaded` + `store.dropServiceInstance`（先销毁旧实例）；
    - `store.beginServiceLoad` → 重走单服务加载时序（`mod:loading` → … → `mod:loaded`）；
    - 激活失败归属**被激活方**（转 `Error`、发 `mod:error`）：`loadMods` 场景不计入本次调用结果（本批已成功仍 resolve），`runSys` 场景计入 `errors` 并以 `sys:error` 终态。
-2. **拦截器绑定**：遍历 `store.findWaitingInterceptors()`，目标与自身 `dependencies` 均已满足者执行绑定（同 ⑧′），成功 `store.markInterceptorBound` + emit `interceptor:bound`。
+2. **代理绑定**：遍历 `store.findWaitingInterceptors()`，目标与自身 `dependencies` 均已满足者按 mode 绑定（同 ⑧′），成功 `store.markInterceptorBound` + emit `proxy:bound`。
 3. **稳定性**：先到先赢；已进入 `Loaded` 的服务不因后续新实现上线而迁移。
 
 ## 7. 拦截器编排
 
-仅规定插入点与错误归属（机制语义见[拦截器设计](../../接口设计/拦截器设计.md)）：
+仅规定插入点与错误归属（机制语义见[《service代理设计（replace 模式）》](../../接口设计/service代理设计（replace 模式）.md)与[《service代理设计（wrap 模式）》](../../接口设计/service代理设计（wrap 模式）.md)）：
 
-- **加载侧 ⑧′**：`bindInterceptors(def)`——目标（`interface:` / `mod:` 引用）当前有存活实例、且该拦截器 `dependencies` 全部满足才绑定；否则保持 `waiting`。依次：解析 `dependencies` → 组装 options → 调用 `handler` 工厂（可 `await`）→ `registry` 压栈（`{ raw, stack, proxy }` 归 registry）→ `markInterceptorBound` → emit `interceptor:bound`。任一步失败 → 该切面 Mod 走失败路径。
-- **卸载侧 ③′**：先公告（`mod:unloading`）再让行为失效——清空本 Mod 的拦截器记录（弹栈即时生效，已注入引用不再经过该拦截器，无需换 Proxy）。
-- **重绑**：目标被卸 / 替换后由 §6 第 2 步经 settle 重新绑定到新实例，`interceptor:bound` 重发。
+- **加载侧 ⑧′**：`bindProxies(def)`——逐条处理归一化声明（seq = 合并下标）：目标（`interface:` / `mod:` 引用）当前有存活实例、且该代理 `dependencies` 全部满足才绑定；否则保持 `waiting`。wrap：解析 `dependencies` → 组装 options → 调用 `handler` 工厂（可 `await`）→ `registry.pushBinding` → `markInterceptorBound` → emit `proxy:bound(mode:'wrap')`。replace：组装 options → 实例化 `serviceImpl` → `registry.pushReplace`（稳定 proxy 的 `getImpl` 立即改指）→ `markInterceptorBound` → emit `proxy:bound(mode:'replace')`。任一步失败 → 声明方 Mod 走失败路径，本次已绑定项回退（wrap 弹栈、replace 移除声明）。
+- **卸载侧 ③′**：先公告（`mod:unloading`）再让行为失效——wrap 弹栈、replace 移除声明（即时回落），随后 emit `proxy:unbound`。
+- **重绑**：wrap 目标被卸后由 §6 第 2 步经 settle 重新绑定到新实例，`proxy:bound` 重发（handler 复用）；replace 不随目标下线失效。
 
-## 8. 服务替换（已移除 / 待议）
+## 8. 服务替换（已实现）
 
-`replaceMods` 用例已移除，引擎不提供替换专用编排：替换由宿主显式调用 unload / load 两个任务完成（事件与 settle 语义分别沿用各自任务）。
-
-候选的实例级热替换 `swapService`（只换实现、不换身份与契约）尚待设计，重点是 API 归属与权限控制；若落地，其引擎侧形态（实例级 Proxy 包装 vs 重新登记）需另行细化，见[服务替换设计](../../接口设计/服务替换设计.md)。
+`replaceMods` 用例已移除，引擎不提供替换专用编排；原位替换由 `proxies` 的 `replace` 模式承担：代理实现实例归声明方所有，登记于 `registry` replace 声明表，稳定 Proxy 经 `getImpl()` 实时分派当前实现；声明方卸载即移除该层（无 Pending 窗口，已注入引用即时生效 / 回落）。需要完整生命周期事件与依赖方 Pending 窗口时，由宿主显式 unload / load 两个任务完成。详见[service代理设计（replace 模式）](../../接口设计/service代理设计（replace 模式）.md)。
 
 ## 9. 调用契约（对其它模块的依赖）
 
 | 动作 | 调用 |
 | --- | --- |
 | 状态读写 | `sys-state` store：`registerMod` / `beginServiceLoad` / `markServiceLoaded` / `markServiceError` / `markServicePending` / `beginServiceUnload` / `markServiceUnloaded` / `markServiceCascaded` / `dropServiceInstance` / `markModLoaded` / `findPending` / `findWaitingInterceptors` / `markInterceptorBound` / `clearInterceptors` |
+| 代理登记 | `di.registry`：`pushBinding` / `popBinding`（wrap）、`pushReplace` / `popReplace` / `currentImplOf`（replace） |
 | 依赖解析与组装 | `di.dependency`（三种引用 → `{ alias, kind, ref }`）、`di.instantiator`（类 / 工厂判定、组装 options、实例化） |
 | 标签 | `registry.checkConflict` / `tryOccupy` / `release` / 按标签与接口反查存活实例 |
 | 图 | `graph` 拓扑序、环检测、被依赖闭包 |
@@ -188,5 +187,5 @@ async function loadBatch(mods, opts): Promise<BatchResult> {
 - [sys-state 设计](./sys-state设计.md)（store 接口与聚合，本文 §9 直接引用）
 - [模块划分方案](../模块划分方案.md) §3 / §6
 - [使用细节设计](../../接口设计/使用细节设计.md)（时序契约与状态机来源）
-- [拦截器设计](../../接口设计/拦截器设计.md) · [服务替换设计](../../接口设计/服务替换设计.md)
+- [service代理设计（wrap 模式）](../../接口设计/service代理设计（wrap 模式）.md) · [service代理设计（replace 模式）](../../接口设计/service代理设计（replace 模式）.md)
 - [设计总览](../../readme.md)

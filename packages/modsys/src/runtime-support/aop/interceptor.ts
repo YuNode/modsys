@@ -2,8 +2,9 @@
  * aop.interceptor：拦截链 chain builder（纯函数）+ 稳定 Proxy 产出。
  *
  * - 只做方法级代理包装：把「当前生效的拦截器列表 + 方法名」编译为调用链（洋葱模型，先激活者在最外层）；
- * - 稳定 Proxy：proxy 本身不变，拦截栈可变——压栈 / 弹栈即时生效；
- * - 按目标形态选择陷阱：函数形态走 `apply`（拦「调用本身」），对象形态走 `get`（拦方法属性）。
+ * - 稳定 Proxy：proxy 本身不变，拦截栈与「当前实现」（replace）均可变——压栈 / 弹栈 / 替换即时生效；
+ * - 按目标形态选择陷阱：函数形态走 `apply`（拦「调用本身」），对象形态走 `get`（拦方法属性）；
+ * - replace：`getImpl()` 实时返回当前物理实现（缺省恒为 raw），调用 receiver、属性透传、ctx.target 均取当前实现。
  */
 
 import type { InterceptorContext, InterceptorHandler, InterfaceTag, IService } from '../../types.js'
@@ -80,6 +81,11 @@ export interface ServiceProxyOptions {
   serviceTag: string
   /** 实时读取当前生效的拦截器栈（顺序 = 激活顺序） */
   getHandlers: () => ActiveHandler[]
+  /**
+   * 实时读取当前物理实现（replace 模式由 registry 注入；缺省恒为 raw）。
+   * 调用与属性透传都经此取值，保证替换即时生效且 this 绑定指向当前实现。
+   */
+  getImpl?: () => IService
 }
 
 /**
@@ -95,13 +101,16 @@ export function createServiceProxy(raw: IService, opts: ServiceProxyOptions): IS
   const isCallable = typeof raw === 'function'
   const cache = new Map<string, (args: unknown[]) => Promise<unknown>>()
 
-  const base = () => ({ modName, serviceTag, target: raw, timestamp: now() })
+  /** 当前物理实现：无 replace 声明时恒为 raw */
+  const current = (): IService => opts.getImpl?.() ?? raw
+
+  const base = () => ({ modName, serviceTag, target: current(), timestamp: now() })
 
   /**
    * 构造「以属性调用」的链路。
    * - 对象形态：全方法（method=null）与指定 method 的拦截器都参与；
    * - 函数形态：null-method 表示拦「调用本身」，只作用于 apply 陷阱，不参与属性调用
-   *   （挂载属性的裸访问 / 调用只经指定 method 的拦截器，见《拦截器设计》）。
+   *   （挂载属性的裸访问 / 调用只经指定 method 的拦截器，见《service代理设计（wrap 模式）》）。
    */
   const buildMethodRunner = (method: string, includeFullMethod: boolean) => {
     let runner = cache.get(method)
@@ -111,7 +120,11 @@ export function createServiceProxy(raw: IService, opts: ServiceProxyOptions): IS
         composeChain(
           { ...base(), method },
           getHandlers().filter((h) => (includeFullMethod ? h.method === null || h.method === method : h.method === method)),
-          (finalArgs) => Reflect.apply(Reflect.get(raw, method, raw) as (...a: unknown[]) => unknown, raw, finalArgs),
+          (finalArgs) => {
+            // receiver 随当前实现：无 replace 时 impl === raw，行为与历史一致
+            const impl = current()
+            return Reflect.apply(Reflect.get(impl, method, impl) as (...a: unknown[]) => unknown, impl, finalArgs)
+          },
         )(args)
       cache.set(method, runner)
     }
@@ -122,19 +135,23 @@ export function createServiceProxy(raw: IService, opts: ServiceProxyOptions): IS
     const fnTarget = raw as (...args: unknown[]) => unknown
     return new Proxy(fnTarget, {
       apply(_target, thisArg, args) {
+        const impl = current()
+        const fn = typeof impl === 'function' ? impl : fnTarget
         const handlers = getHandlers().filter((h) => h.method === null)
-        if (handlers.length === 0) return Reflect.apply(fnTarget, thisArg, args)
+        if (handlers.length === 0) return Reflect.apply(fn, thisArg, args)
         return composeChain(
           { ...base(), method: '' },
           handlers,
-          (finalArgs) => Reflect.apply(fnTarget, thisArg, finalArgs),
+          (finalArgs) => Reflect.apply(fn, thisArg, finalArgs),
         )(args)
       },
       get(_target, prop, _receiver) {
         if (typeof prop !== 'string') return Reflect.get(fnTarget, prop, fnTarget)
         const handlers = getHandlers().filter((h) => h.method === prop)
-        if (handlers.length === 0) return Reflect.get(fnTarget, prop, fnTarget)
-        return buildMethodRunner(prop, false)
+        if (handlers.length > 0) return buildMethodRunner(prop, false)
+        const impl = current()
+        if (impl !== raw && typeof impl === 'function') return Reflect.get(impl, prop, impl)
+        return Reflect.get(fnTarget, prop, fnTarget)
       },
     }) as unknown as IService
   }
@@ -143,8 +160,11 @@ export function createServiceProxy(raw: IService, opts: ServiceProxyOptions): IS
     get(_target, prop, _receiver) {
       if (typeof prop !== 'string') return Reflect.get(raw, prop, raw)
       const hit = getHandlers().some((h) => h.method === null || h.method === prop)
-      if (!hit) return Reflect.get(raw, prop, raw)
-      return buildMethodRunner(prop, true)
+      if (hit) return buildMethodRunner(prop, true)
+      // 未被拦截的属性也要反映当前实现（replace 后新实现的字段立即可见）
+      const impl = current()
+      if (impl !== raw) return Reflect.get(impl, prop, impl)
+      return Reflect.get(raw, prop, raw)
     },
   })
 }

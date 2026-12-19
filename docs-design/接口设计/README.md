@@ -11,11 +11,11 @@
 对外契约与上手指南，**建议先读**。内容包括：
 
 - 导出实例 `runSys` 与终态事件契约
-- 导出类型：`IMod`（含 `interceptors`）/ `IServiceDef` / `ModStatus` / `IInterceptorDef` / `IEventService` / `ModEventMap` 等
+- 导出类型：`IMod`（含 `proxies`）/ `IServiceDef` / `ModStatus` / `IProxyDef` / `ProxyMode` / `IInterceptorDef`（wrap 过渡别名）/ `IEventService` / `ModEventMap` 等
 - 基本使用：服务定义、依赖注入的三种引用形式、函数形态服务、失败感知
 - 推荐代码风格、命名约定与文件组织
 - 内置 `runtime` Mod：`ISysService` / `IEventService`
-- 可选扩展用法：拦截器（切面 Mod）与实例级热替换 `swapService`（待议，详见下文 3 / 4）
+- 可选扩展用法：`proxies` 家族——`wrap`（方法级切面）与 `replace`（实现级原位替换），详见下文 3 / 4
 
 ### 2. [使用细节设计](./使用细节设计.md)
 
@@ -23,25 +23,25 @@
 
 - DI 机制：依赖解析规则、可见性、接口标签生命周期、循环依赖与终态差异
 - 加载时序契约：入口判定、成功路径时序、部分成功回滚、失败归属、生命周期钩子时序
-- 卸载时序与替换：级联 Pending、状态机、卸载时序、串行执行、显式「先卸后载」替换与 swapService 待议
+- 卸载时序与替换：级联 Pending、状态机、卸载时序、串行执行、显式「先卸后载」替换与 `replace` 代理（原位替换）语义
 
-### 3. [拦截器设计](./拦截器设计.md)
+### 3. [service代理设计（wrap 模式）](./service代理设计（wrap 模式）.md)
 
-方法级行为扩展（不改目标 Mod 源码改写其服务方法逻辑），**可选扩展**。内容包括：
+方法级行为扩展（不改目标 Mod 源码改写其服务方法逻辑），**可选扩展**，是 `proxies` 家族的 wrap 分支。内容包括：
 
-- 切面即 Mod：`IMod.interceptors` 声明式拦截器，启停复用加载 / 卸载时序
+- 切面即 Mod：`IMod.proxies`（`mode: 'wrap'`；兼容旧字段 `interceptors`），启停复用加载 / 卸载时序
 - 中间件语义：`ctx` + `next`、洋葱序、短路与入参 / 返回值改写、错误传播
-- 绑定 / waiting / 重绑规则、`interceptor:bound` / `interceptor:unbound` 事件
+- 绑定 / waiting / 重绑规则、`proxy:bound` / `proxy:unbound` 事件（`mode: 'wrap'`）
 - 实现映射（`aop.interceptor` 模块）、MVP 边界与已知限制
 
-### 4. [服务替换设计](./服务替换设计.md)
+### 4. [service代理设计（replace 模式）](./service代理设计（replace 模式）.md)
 
-代理与实现替换设计（`IMod.proxies` 家族），**设计稿（未实现）**。内容包括：
+`IMod.proxies` 家族的 replace 分支（与上一篇 wrap 成对），**已实现**。内容包括：
 
 - `replaceMods` 已移除的原因与当前推荐的显式「先卸后载」方式
 - `wrap`（原拦截器）/ `replace`（解析层全局替换实现）统一为 `IProxyDef`
-- 解析规则（嵌套 / waiting / 回落 / 影子供给语义）、生命周期、`proxy:*` 事件与授权边界
-- interceptors → proxies 迁移清单与 MVP 边界
+- 解析规则（嵌套 / waiting / 回落）、动态生效语义、生命周期、`proxy:*` 事件与授权边界
+- interceptors → proxies 实施记录与 MVP 边界
 
 ### 5. [配置设计](./配置设计.md)
 

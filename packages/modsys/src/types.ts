@@ -121,7 +121,10 @@ export type InterceptorHandler<TTarget extends object = IService> = (
 export type InterceptorHandlerFactory<TTarget extends object = IService, Opts = any> =
   (options: Opts) => InterceptorHandler<TTarget> | Promise<InterceptorHandler<TTarget>>
 
-/** 拦截器定义，声明在 IMod.interceptors 上 */
+/**
+ * @deprecated 过渡期名称（wrap 模式）。新代码请用 `IProxyDef` + `IMod.proxies`；
+ * 本类型保留以兼容存量 Mod，内部归一化为 `mode: 'wrap'`。
+ */
 export interface IInterceptorDef<TTarget extends object = IService, Opts = any> {
   /**
    * 目标服务。只接受两种显式形式：
@@ -138,6 +141,25 @@ export interface IInterceptorDef<TTarget extends object = IService, Opts = any> 
   handler: InterceptorHandlerFactory<TTarget, Opts>
 }
 
+/** 代理模式：wrap=只包装调用行为（原拦截器）；replace=替换依赖解析的结果（稳定 proxy 背后可变目标） */
+export type ProxyMode = 'wrap' | 'replace'
+
+/**
+ * 代理定义，声明在 IMod.proxies 上（《service代理设计（replace 模式）》）。
+ * 判别联合：mode 决定字段集，加载期校验匹配。
+ */
+export type IProxyDef<TTarget extends object = IService, Opts = any> =
+  | (IInterceptorDef<TTarget, Opts> & { mode?: 'wrap' })
+  | {
+      mode: 'replace'
+      /** 目标服务；仅 'interface:IXxx' / 'mod:<mod>.<tag>' 两种显式形式（不接受裸 tag） */
+      target: string
+      /** 代理实现自身的依赖（组装 options 注入 serviceImpl），不是对被替换者的依赖 */
+      dependencies?: DependencyDesc[]
+      /** 代理实现：类或工厂，形态同 IServiceDef.serviceImpl */
+      serviceImpl: IServiceImpl<TTarget>
+    }
+
 /**
  * Mod 定义。
  */
@@ -153,8 +175,13 @@ export interface IMod {
    */
   lifecycle?: IModLifecycle
   /**
-   * 本 Mod 声明的拦截器（可选）。不注册 serviceInterfaceTag、不进 DI 解析，
-   * 仅作用于「已解析实例的调用路径」；启停复用 loadMods / unloadMods。详见《拦截器设计》。
+   * 本 Mod 声明的代理（可选）：wrap=调用链包装（原拦截器）；replace=解析层替换实现。
+   * 不注册 serviceInterfaceTag、不改 registry 标签归属；启停复用 loadMods / unloadMods。
+   * 详见《service代理设计（replace 模式）》。
+   */
+  proxies?: IProxyDef[]
+  /**
+   * @deprecated 过渡期字段：内部归一化为 `mode: 'wrap'`，与 `proxies` 按声明序合并（proxies 在前）。
    */
   interceptors?: IInterceptorDef[]
   /** 预留：Mod 级附加元数据，框架当前不解释，供宿主 / 工具读取 */
@@ -282,10 +309,10 @@ export interface ModEventMap {
   'mod:unloaded': { modName: string; timestamp: number }
   'service:loaded': { modName: string; serviceTag: string; service: IService; timestamp: number }
   'service:unloaded': { modName: string; serviceTag: string; service: IService; timestamp: number }
-  /** 拦截器绑定成功（可选扩展）；method 为 null 表示全方法模式。详见《拦截器设计》 */
-  'interceptor:bound': { modName: string; target: string; method: string | null; timestamp: number }
-  /** 拦截器解绑（切面卸载 / 目标下线）；字段同上。详见《拦截器设计》 */
-  'interceptor:unbound': { modName: string; target: string; method: string | null; timestamp: number }
+  /** 代理绑定成功；mode='wrap' 时 method 为 null 表示全方法模式。详见《service代理设计（replace 模式）》 */
+  'proxy:bound': { modName: string; target: string; mode: ProxyMode; method: string | null; timestamp: number }
+  /** 代理解绑（声明方卸载 / 目标下线）；字段同上。详见《service代理设计（replace 模式）》 */
+  'proxy:unbound': { modName: string; target: string; mode: ProxyMode; method: string | null; timestamp: number }
   /** runSys(mods) 执行完成且全部 Mod（含 `runtime`）加载成功 */
   'sys:ready': { timestamp: number }
   /**

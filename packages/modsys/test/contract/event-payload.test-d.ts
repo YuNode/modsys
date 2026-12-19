@@ -58,12 +58,14 @@ type _ServiceUnloadedModName = Expect<Equal<ModEventMap['service:unloaded']['mod
 type _ServiceUnloadedTag = Expect<Equal<ModEventMap['service:unloaded']['serviceTag'], string>>
 type _ServiceUnloadedTimestamp = Expect<Equal<ModEventMap['service:unloaded']['timestamp'], number>>
 
-/* ------------------------------ interceptor:* ------------------------------ */
+/* ------------------------------ proxy:* ------------------------------ */
 
-/** method 为 null 表示全方法模式（见《拦截器设计》） */
-type _InterceptorBoundMethod = Expect<Equal<ModEventMap['interceptor:bound']['method'], string | null>>
-type _InterceptorBoundTarget = Expect<Equal<ModEventMap['interceptor:bound']['target'], string>>
-type _InterceptorBoundModName = Expect<Equal<ModEventMap['interceptor:bound']['modName'], string>>
+/** mode='wrap' 时 method 为 null 表示全方法模式；replace 恒为 null（见《service代理设计（replace 模式）》） */
+type _ProxyBoundMode = Expect<Equal<ModEventMap['proxy:bound']['mode'], 'wrap' | 'replace'>>
+type _ProxyBoundMethod = Expect<Equal<ModEventMap['proxy:bound']['method'], string | null>>
+type _ProxyBoundTarget = Expect<Equal<ModEventMap['proxy:bound']['target'], string>>
+type _ProxyBoundModName = Expect<Equal<ModEventMap['proxy:bound']['modName'], string>>
 
-type _InterceptorUnboundMethod = Expect<Equal<ModEventMap['interceptor:unbound']['method'], string | null>>
-type _InterceptorUnboundTarget = Expect<Equal<ModEventMap['interceptor:unbound']['target'], string>>
+type _ProxyUnboundMode = Expect<Equal<ModEventMap['proxy:unbound']['mode'], 'wrap' | 'replace'>>
+type _ProxyUnboundMethod = Expect<Equal<ModEventMap['proxy:unbound']['method'], string | null>>
+type _ProxyUnboundTarget = Expect<Equal<ModEventMap['proxy:unbound']['target'], string>>

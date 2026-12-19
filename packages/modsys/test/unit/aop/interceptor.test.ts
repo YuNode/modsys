@@ -192,7 +192,7 @@ describe('aop.interceptor：稳定 Proxy 与形态陷阱', () => {
     assert.deepStrictEqual(seen, [{ method: '', args: ['a', 'b'] }])
 
     // 函数形态：null-method 表示拦「调用本身」，只作用于 apply 陷阱；
-    // 属性调用仅受指定 method 的链影响（见《拦截器设计》「函数形态服务的处理」）
+    // 属性调用仅受指定 method 的链影响（见《service代理设计（wrap 模式）》「函数形态服务的处理」）
     assert.equal(await proxy.helper('z'), 'H(helper:z)')
   })
 

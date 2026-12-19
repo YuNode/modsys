@@ -3,7 +3,7 @@
  *
  * - loadBatch / unloadBatch：批次编排（fail-fast、幂等跳过），单 Mod 时序见 loadMod / unloadMod；
  * - 入口判定 → Pending；校验 → 实例化 → 事件 / 钩子时序；失败按「不留半个 Mod」回滚；
- * - settle 相关：activatePendingMods（服务激活）、settleBindWaitingInterceptors（拦截器重绑）；
+ * - settle 相关：activatePendingMods（服务激活）、settleBindWaitingInterceptors（waiting 代理重绑）；
  * - preloadRuntimeSync：runSys 的同步前置加载（runtime 工厂必须同步，失败直接 throw）。
  */
 
@@ -11,7 +11,6 @@ import type {
   DependencyDesc,
   IEventService,
   IInstanceService,
-  IInterceptorDef,
   IMod,
   IService,
   IServiceDef,
@@ -26,6 +25,7 @@ import { parseDependency, type ParsedDependency } from '../../runtime-support/di
 import { buildOptions, instantiateService } from '../../runtime-support/di/instantiator.js'
 import { dependentsClosure, topoSortLocal, type GraphServiceNode } from '../../runtime-support/graph/dep-graph.js'
 import { parseInterceptorTarget } from '../../runtime-support/aop/interceptor.js'
+import type { NormalizedProxyDef } from '../../runtime-support/aop/proxy.js'
 import { SysStateStore, interceptorKeyOf, type ModRecord } from '../../sys-state/store.js'
 import { callModErrorHook, callModHook } from './lifecycle.js'
 import { now } from '../../utils/clock.js'
@@ -194,8 +194,8 @@ export class SharedEngine {
       // ⑧ onModLoaded
       await callModHook(def, 'onModLoaded', def, instanced)
 
-      // ⑧′ 拦截器绑定（失败按「钩子抛错 = 该 Mod 失败」处理）
-      await this.bindInterceptors(def)
+      // ⑧′ 代理绑定（wrap / replace；失败按「钩子抛错 = 该 Mod 失败」处理）
+      await this.bindProxies(def)
 
       // ⑨ 聚合写回 Loaded（服务全 loaded、拦截器 active/waiting 均视为就绪），广播 mod:loaded
       await this.emit('mod:loaded', { mod: def, instancedServices: instanced, timestamp: now() })
@@ -302,15 +302,20 @@ export class SharedEngine {
     // ③ 广播 mod:unloading（早于任何实例销毁）
     await this.emit('mod:unloading', { modName: name, mod: def, timestamp: now() })
 
-    // ③′ 拦截器解绑（本 Mod 声明的切面随卸载失效；弹栈即时生效）
+    // ③′ 代理解绑（本 Mod 声明的切面随卸载失效；弹栈 / 移除 replace 即时生效）
     const icEntries = [...rec.interceptors.entries()]
     for (let idx = 0; idx < icEntries.length; idx++) {
       const [key, ic] = icEntries[idx]
-      this.ctx.registry.popBinding(ic.bindingKey ?? bindingKeyOf(name, ic.target, ic.method, idx))
+      if (ic.mode === 'replace') {
+        this.ctx.registry.popReplace(ic.bindingKey ?? '')
+      } else {
+        this.ctx.registry.popBinding(ic.bindingKey ?? bindingKeyOf(name, ic.target, ic.method, idx))
+      }
       this.ctx.store.removeInterceptor(name, key)
-      await this.emit('interceptor:unbound', {
+      await this.emit('proxy:unbound', {
         modName: name,
         target: ic.target,
+        mode: ic.mode,
         method: ic.method,
         timestamp: now(),
       })
@@ -420,17 +425,17 @@ export class SharedEngine {
     return this.loadMod(rec.def, { announcePending: false })
   }
 
-  /** settle 用：全局扫描 waiting 拦截器并绑定（失败归属切面 Mod：转 Error + mod:error） */
+  /** settle 用：全局扫描 waiting 代理并按模式绑定（失败归属声明方 Mod：转 Error + mod:error） */
   async settleBindWaitingInterceptors(): Promise<ModErrorEntry[]> {
     const failures: ModErrorEntry[] = []
     for (const rec of this.ctx.store.findWaitingInterceptors()) {
       const modRec = this.ctx.store.getMod(rec.modName)
-      // 记录登记序 == def.interceptors 声明序（registerMod 按序插入）
+      // 记录登记序 == 归一化 proxies 声明序（registerMod 按序插入）
       const seq = modRec ? [...modRec.interceptors.keys()].indexOf(rec.key) : -1
-      const idef = seq >= 0 ? modRec?.def.interceptors?.[seq] : undefined
-      if (!modRec || !idef) continue
+      const pd = seq >= 0 ? modRec?.proxies[seq] : undefined
+      if (!modRec || !pd) continue
       try {
-        await this.bindOneInterceptor(rec.modName, rec.key, idef, seq)
+        await this.bindOneProxy(rec.modName, rec.key, pd, seq)
       } catch (e) {
         const modRec = this.ctx.store.getMod(rec.modName)
         const def = modRec?.def ?? ({ name: rec.modName, serviceDefs: [] } as IMod)
@@ -519,9 +524,9 @@ export class SharedEngine {
 
     syncHook(def.lifecycle?.onModLoaded, def, instanced)
 
-    // runtime 无 interceptors；如声明了，必须无异步绑定动作
-    if (def.interceptors?.length) {
-      throw new Error('[modsys] builtin runtime mod must not declare interceptors')
+    // runtime 无 proxies（含过渡期 interceptors）；如声明了，必须无异步绑定动作
+    if ((def.proxies?.length ?? 0) > 0 || (def.interceptors?.length ?? 0) > 0) {
+      throw new Error('[modsys] builtin runtime mod must not declare proxies')
     }
 
     syncEmit('mod:loaded', { mod: def, instancedServices: instanced, timestamp: now() })
@@ -533,14 +538,20 @@ export class SharedEngine {
     for (const sd of def.serviceDefs) {
       for (const desc of sd.dependencies ?? []) parseDependency(desc)
     }
-    for (const idef of def.interceptors ?? []) {
-      parseInterceptorTarget(idef.target)
-      if (typeof idef.handler !== 'function') {
+    for (const pd of this.ctx.store.getMod(def.name)?.proxies ?? []) {
+      parseInterceptorTarget(pd.target)
+      for (const desc of pd.dependencies) parseDependency(desc)
+      if (pd.mode === 'wrap') {
+        if (typeof pd.handler !== 'function') {
+          throw new Error(
+            `[modsys] mod "${def.name}" proxy(wrap) on "${pd.target}": handler must be a factory function`,
+          )
+        }
+      } else if (typeof pd.serviceImpl !== 'function') {
         throw new Error(
-          `[modsys] mod "${def.name}" interceptor on "${idef.target}": handler must be a factory function`,
+          `[modsys] mod "${def.name}" proxy(replace) on "${pd.target}": serviceImpl must be a class or factory function`,
         )
       }
-      for (const desc of idef.dependencies ?? []) parseDependency(desc)
     }
   }
 
@@ -604,28 +615,33 @@ export class SharedEngine {
     return [...new Set(missing)]
   }
 
-  /* ============================== 内部：拦截器 ============================== */
+  /* ============================== 内部：代理（wrap / replace） ============================== */
 
-  /** 加载侧 ⑧′：绑定本 Mod 的 waiting 拦截器；失败时解绑本次已绑定项 */
-  private async bindInterceptors(def: IMod): Promise<void> {
+  /** 加载侧 ⑧′：绑定本 Mod 的 waiting 代理；失败时解绑 / 移除本次已绑定项 */
+  private async bindProxies(def: IMod): Promise<void> {
     const rec = this.ctx.store.getMod(def.name)
     if (!rec) return
-    const bound: string[] = []
+    const bound: Array<{ mode: 'wrap' | 'replace'; key: string }> = []
     try {
-      for (let i = 0; i < (def.interceptors ?? []).length; i++) {
-        const idef = def.interceptors![i]
-        const key = interceptorKeyOf(idef.target, idef.method ?? null, i)
+      for (let i = 0; i < rec.proxies.length; i++) {
+        const pd = rec.proxies[i]
+        const key = interceptorKeyOf(pd.target, pd.method ?? null, i)
         const ic = rec.interceptors.get(key)
         if (!ic || ic.state !== 'waiting') continue
-        const bk = await this.bindOneInterceptor(def.name, key, idef, i)
-        if (bk) bound.push(bk)
+        const bk = await this.bindOneProxy(def.name, key, pd, i)
+        if (bk) bound.push({ mode: pd.mode, key: bk })
       }
     } catch (e) {
-      for (const bk of [...bound].reverse()) {
-        const binding = this.ctx.registry.getBinding(bk)
-        this.ctx.registry.popBinding(bk)
-        if (binding) {
-          this.ctx.store.resetInterceptorWaiting(binding.aspectModName, binding.interceptorKey)
+      for (const b of [...bound].reverse()) {
+        if (b.mode === 'replace') {
+          const rp = this.ctx.registry.popReplace(b.key)
+          if (rp) this.ctx.store.resetInterceptorWaiting(rp.aspectModName, rp.interceptorKey)
+        } else {
+          const binding = this.ctx.registry.getBinding(b.key)
+          this.ctx.registry.popBinding(b.key)
+          if (binding) {
+            this.ctx.store.resetInterceptorWaiting(binding.aspectModName, binding.interceptorKey)
+          }
         }
       }
       throw e
@@ -633,37 +649,41 @@ export class SharedEngine {
   }
 
   /**
-   * 绑定单个 waiting 拦截器；未就绪（目标未加载 / 依赖未满足）返回 null 保持 waiting。
-   * 成功返回 bindingKey；失败抛错（归属切面 Mod）。
-   * seq = 该拦截器在切面 interceptors 中的声明序（同 target/method 的多条声明按序叠加，键唯一）。
+   * 绑定单个 waiting 代理；未就绪（目标未加载 / 依赖未满足）返回 null 保持 waiting。
+   * 成功返回定位键（wrap=bindingKey，replace=recordKey）；失败抛错（归属声明方 Mod）。
+   * seq = 该代理在归一化 proxies 中的声明序（同 target/method 的多条声明按序叠加，键唯一）。
    */
-  private async bindOneInterceptor(
+  private async bindOneProxy(
     modName: string,
     key: string,
-    idef: IInterceptorDef,
+    pd: NormalizedProxyDef,
     seq: number,
   ): Promise<string | null> {
     const rec = this.ctx.store.getMod(modName)
     const ic = rec?.interceptors.get(key)
     if (!rec || !ic || ic.state !== 'waiting') return null
-    const target = idef.target
-    const method = idef.method ?? null
+    const target = pd.target
+    const method = pd.mode === 'wrap' ? pd.method : null
 
-    // 目标就绪检查
+    // 目标就绪检查（replace 与 wrap 同规则：未存活则 waiting）
     const parsedTarget = parseInterceptorTarget(target)
     const targetEntry = this.resolveInterceptorTarget(parsedTarget)
     if (!targetEntry) return null
 
-    // 依赖满足检查
-    const missing = this.collectMissingDeps(idef.dependencies ?? [])
+    // 依赖满足检查（replace 的 dependencies 属于代理实现自身）
+    const missing = this.collectMissingDeps(pd.dependencies)
     if (missing.length > 0) return null
+
+    if (pd.mode === 'replace') {
+      return this.bindReplace(modName, key, pd, targetEntry.key)
+    }
 
     // method 指定时校验目标属性存在且为函数（全方法模式不检查）
     if (method != null) {
       const v = Reflect.get(targetEntry.raw, method, targetEntry.raw)
       if (typeof v !== 'function') {
         throw new Error(
-          `[modsys] mod "${modName}" interceptor on "${target}": method "${method}" is not a function of "${targetEntry.key}"`,
+          `[modsys] mod "${modName}" proxy(wrap) on "${target}": method "${method}" is not a function of "${targetEntry.key}"`,
         )
       }
     }
@@ -677,11 +697,11 @@ export class SharedEngine {
       handler = existing.handler
     } else {
       // 组装 options → 调用工厂（可 await）；工厂只调用一次
-      const options = buildOptions(idef.dependencies, this.makeResolver(modName))
+      const options = buildOptions(pd.dependencies, this.makeResolver(modName))
       enterInstantiation(modName)
       let produced: unknown
       try {
-        produced = idef.handler(options)
+        produced = pd.handler(options)
       } catch (e) {
         leaveInstantiation()
         throw e
@@ -696,7 +716,7 @@ export class SharedEngine {
     }
     if (typeof handler !== 'function') {
       throw new Error(
-        `[modsys] mod "${modName}" interceptor handler factory on "${target}" must return a function`,
+        `[modsys] mod "${modName}" proxy(wrap) handler factory on "${target}" must return a function`,
       )
     }
 
@@ -710,8 +730,50 @@ export class SharedEngine {
       handler: handler as any,
     })
     this.ctx.store.markInterceptorBound(modName, key, bk)
-    await this.emit('interceptor:bound', { modName, target, method, timestamp: now() })
+    await this.emit('proxy:bound', { modName, target, mode: 'wrap', method, timestamp: now() })
     return bk
+  }
+
+  /**
+   * replace 绑定：实例化代理实现并登记进 registry replace 表。
+   * 稳定 Proxy 的 getImpl 立即改指新实现——已注入消费者与后续引用同时生效。
+   */
+  private async bindReplace(
+    modName: string,
+    key: string,
+    pd: NormalizedProxyDef & { mode: 'replace' },
+    targetKey: string,
+  ): Promise<string> {
+    const options = buildOptions(pd.dependencies, this.makeResolver(modName))
+    enterInstantiation(modName)
+    let produced: unknown
+    try {
+      produced = instantiateService(pd.serviceImpl, options)
+    } catch (e) {
+      leaveInstantiation()
+      throw e
+    }
+    if (isThenable(produced)) {
+      leaveInstantiation()
+      produced = await produced
+    } else {
+      leaveInstantiation()
+    }
+    if (typeof produced !== 'object' && typeof produced !== 'function') {
+      throw new Error(
+        `[modsys] mod "${modName}" proxy(replace) on "${pd.target}": serviceImpl must produce a service instance`,
+      )
+    }
+    const rk = this.ctx.registry.pushReplace({
+      aspectModName: modName,
+      target: pd.target,
+      targetKey,
+      impl: produced as IService,
+      interceptorKey: key,
+    })
+    this.ctx.store.markInterceptorBound(modName, key, rk)
+    await this.emit('proxy:bound', { modName, target: pd.target, mode: 'replace', method: null, timestamp: now() })
+    return rk
   }
 
   private resolveInterceptorTarget(ref: ReturnType<typeof parseInterceptorTarget>) {
@@ -770,12 +832,14 @@ export class SharedEngine {
     const affected = this.ctx.registry.removeInstance(key)
     for (const b of affected) {
       this.ctx.store.resetInterceptorWaiting(b.aspectModName, b.interceptorKey)
-      await this.emit('interceptor:unbound', {
-        modName: b.aspectModName,
-        target: b.target,
-        method: b.method,
-        timestamp: now(),
-      })
+        // replace 声明不受目标下线影响（代理实例独立存活），此处仅 wrap binding
+        await this.emit('proxy:unbound', {
+          modName: b.aspectModName,
+          target: b.target,
+          mode: 'wrap',
+          method: b.method,
+          timestamp: now(),
+        })
     }
     const svc = this.ctx.store.getService(modName, tag)
     const proxy = svc?.instance

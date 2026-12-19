@@ -10,8 +10,8 @@ export const EVENT_NAMES = [
   'mod:unloaded',
   'service:loaded',
   'service:unloaded',
-  'interceptor:bound',
-  'interceptor:unbound',
+  'proxy:bound',
+  'proxy:unbound',
   'sys:ready',
   'sys:error',
 ] as const satisfies readonly (keyof ModEventMap)[]
