@@ -1,5 +1,5 @@
 /**
- * aop.interceptor：拦截链 chain builder（纯函数）+ 稳定 Proxy 产出。
+ * aop.service-proxy：拦截链 chain builder（纯函数）+ 稳定 Proxy 产出。
  *
  * - 只做方法级代理包装：把「当前生效的拦截器列表 + 方法名」编译为调用链（洋葱模型，先激活者在最外层）；
  * - 稳定 Proxy：proxy 本身不变，拦截栈与「当前实现」（replace）均可变——压栈 / 弹栈 / 替换即时生效；
@@ -7,7 +7,7 @@
  * - replace：`getImpl()` 实时返回当前物理实现（缺省恒为 raw），调用 receiver、属性透传、ctx.target 均取当前实现。
  */
 
-import type { InterceptorContext, InterceptorHandler, InterfaceTag, IService } from '../../types.js'
+import type { ProxyContext, ProxyHandler, InterfaceTag, IService } from '../../types.js'
 import { now } from '../../utils/clock.js'
 
 /** 拦截器目标引用：'interface:IXxx' 或 'mod:<modName>.<serviceTag>'（不接受裸 tag） */
@@ -48,7 +48,7 @@ export function parseProxyTarget(target: string): ProxyTargetRef {
 export interface ActiveHandler {
   /** null 表示全方法模式 */
   method: string | null
-  handler: InterceptorHandler<any>
+  handler: ProxyHandler<any>
 }
 
 type ChainInvoke = (args: unknown[]) => unknown
@@ -61,7 +61,7 @@ type ChainInvoke = (args: unknown[]) => unknown
  * - handler / 目标抛错沿链反向传播（各环可自行 try/catch 改写或吞掉）。
  */
 export function composeChain(
-  base: Omit<InterceptorContext, 'args'>,
+  base: Omit<ProxyContext, 'args'>,
   handlers: ActiveHandler[],
   invoke: ChainInvoke,
 ): (args: unknown[]) => Promise<unknown> {
@@ -69,7 +69,7 @@ export function composeChain(
     if (index >= handlers.length) {
       return Promise.resolve(invoke(args))
     }
-    const ctx: InterceptorContext = { ...base, args }
+    const ctx: ProxyContext = { ...base, args }
     const { handler } = handlers[index]
     return Promise.resolve(handler(ctx, (nextArgs?: unknown[]) => dispatch(index + 1, nextArgs ?? args)))
   }

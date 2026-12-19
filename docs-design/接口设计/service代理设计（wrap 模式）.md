@@ -30,7 +30,7 @@
 
 ```ts
 /** 单次拦截调用的上下文 */
-export interface InterceptorContext<TTarget extends object = IService> {
+export interface ProxyContext<TTarget extends object = IService> {
   /** 目标所属 Mod 名 */
   modName: string
   /** 目标服务标识 */
@@ -50,8 +50,8 @@ export interface InterceptorContext<TTarget extends object = IService> {
  * - 不调用 next：短路，直接返回 handler 的返回值；
  * - next(args)：以给定入参继续链路，实现入参改写。
  */
-export type InterceptorHandler<TTarget extends object = IService> = (
-  ctx: InterceptorContext<TTarget>,
+export type ProxyHandler<TTarget extends object = IService> = (
+  ctx: ProxyContext<TTarget>,
   next: (args?: unknown[]) => Promise<unknown>,
 ) => Promise<unknown>
 
@@ -59,8 +59,8 @@ export type InterceptorHandler<TTarget extends object = IService> = (
  * 中间件工厂。options 由容器按 dependencies 组装（字段名 = 别名或引用末段 serviceTag）；
  * 允许异步：容器在绑定时 await 工厂结果。
  */
-export type InterceptorHandlerFactory<TTarget extends object = IService, Opts = any> =
-  (options: Opts) => InterceptorHandler<TTarget> | Promise<InterceptorHandler<TTarget>>
+export type ProxyHandlerFactory<TTarget extends object = IService, Opts = any> =
+  (options: Opts) => ProxyHandler<TTarget> | Promise<ProxyHandler<TTarget>>
 
 /**
  * 代理定义（判别联合）：wrap=方法级调用链包装；replace=解析层替换实现。
@@ -82,7 +82,7 @@ export type IProxyDef<TTarget extends object = IService, Opts = any> =
       /** 依赖声明，语义与 IServiceDef.dependencies 完全一致（三种引用、别名规则、加载期校验） */
       dependencies?: DependencyDesc[]
       /** 中间件工厂：容器在绑定时按 dependencies 组装 options 并调用一次，得到实际执行的 handler */
-      handler: InterceptorHandlerFactory<TTarget, Opts>
+      handler: ProxyHandlerFactory<TTarget, Opts>
     }
   | {
       mode: 'replace'
@@ -178,14 +178,14 @@ wrap 模式即触发 `mode: 'wrap'` 的两条事件（不再有独立的 `interc
 
 | 模块 | 位置 | 增量职责 | 依赖 |
 | --- | --- | --- | --- |
-| `types` | `src/types.ts` | `IProxyDef`（wrap 分支）/ `InterceptorHandler` / `InterceptorContext`；`IMod.proxies`；`ModEventMap` 加 `proxy:*` 两条 | 无 |
+| `types` | `src/types.ts` | `IProxyDef`（wrap 分支）/ `ProxyHandler` / `ProxyContext`；`IMod.proxies`；`ModEventMap` 加 `proxy:*` 两条 | 无 |
 | `aop.proxy` | `src/runtime-support/aop/proxy.ts` | `normalizeProxies`：按 `proxies` 声明序归一化并生成记录键，wrap / replace 判别守卫 | `types` |
-| `aop.interceptor` | `src/runtime-support/aop/interceptor.ts` | 纯函数：把「拦截器列表 + 方法名」编译为调用链（chain builder），产出稳定 Proxy 的处理器；按形态选 `apply` / `get` 陷阱；支持 `getImpl()` 以兼容 replace | `types` |
+| `aop.service-proxy` | `src/runtime-support/aop/service-proxy.ts` | 纯函数：把「拦截器列表 + 方法名」编译为调用链（chain builder），产出稳定 Proxy 的处理器；按形态选 `apply` / `get` 陷阱；支持 `getImpl()` 以兼容 replace | `types` |
 | `di.registry` | `src/runtime-support/di/registry.ts` | 登记处维护 `{ raw, stack, proxy }` 三元结构与全方法缓存；另持 replace 声明表（见《service代理设计（replace 模式）》） | `runtime-support/aop`, `types`, `utils` |
 | `sys-state/state-machine` | `src/sys-state/state-machine.ts` | 聚合函数纳入代理记录状态（active / waiting，含 `mode` 字段） | `types` |
 | `actions/shared` | `src/actions/shared/`（engine + pending） | 加载时序插入绑定、卸载时序插入解绑、settle 扫描扩展 waiting 代理与目标下线的重绑 | 上述全部 |
 
-分层位置：`aop.interceptor`（`src/runtime-support/aop/interceptor.ts`）置于 L2，与 `runtime-support/di.*`、`runtime-support/graph` 同级；`types` 居 L0；对外导出面不变（仍只有 `runSys` 一个值导出 + 全量 type-only）。
+分层位置：`aop.service-proxy`（`src/runtime-support/aop/service-proxy.ts`）置于 L2，与 `runtime-support/di.*`、`runtime-support/graph` 同级；`types` 居 L0；对外导出面不变（仍只有 `runSys` 一个值导出 + 全量 type-only）。
 
 ## 示例
 
@@ -235,7 +235,7 @@ export const orderCacheAspect: IMod = {
 
 - [《外部接口和基本使用设计》](./外部接口和基本使用设计.md)：`IMod.proxies` 与 `IProxyDef` / wrap 别名类型、切面 Mod 示例、`proxy:*` 事件、命名与推荐风格；
 - [《使用细节设计》](./使用细节设计.md)：绑定 / 解绑时机、waiting / 重绑、状态聚合与替换契约；
-- [《模块划分方案》](../实现设计/模块划分方案.md)：`aop.interceptor` 模块行与分层依赖。
+- [《模块划分方案》](../实现设计/模块划分方案.md)：`aop.service-proxy` 模块行与分层依赖。
 
 ## 相关文档
 

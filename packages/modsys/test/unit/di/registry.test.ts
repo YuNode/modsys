@@ -68,8 +68,8 @@ describe('di.registry：服务实例与拦截栈三元结构', () => {
     const bk1 = bindingKeyOf('aspect1', 'interface:IX', 'run')
     const bk2 = bindingKeyOf('aspect2', 'interface:IX', 'run')
 
-    r.pushBinding({ bindingKey: bk1, aspectModName: 'aspect1', target: 'interface:IX', targetKey: 'm.s', method: 'run', proxyKey: 'interface:IX#run@0', handler: h1 as any })
-    r.pushBinding({ bindingKey: bk2, aspectModName: 'aspect2', target: 'interface:IX', targetKey: 'm.s', method: 'run', proxyKey: 'interface:IX#run@0', handler: h2 as any })
+    r.pushBinding({ bindingKey: bk1, proxyModName: 'aspect1', target: 'interface:IX', targetKey: 'm.s', method: 'run', proxyKey: 'interface:IX#run@0', handler: h1 as any })
+    r.pushBinding({ bindingKey: bk2, proxyModName: 'aspect2', target: 'interface:IX', targetKey: 'm.s', method: 'run', proxyKey: 'interface:IX#run@0', handler: h2 as any })
 
     const handlers = r.activeHandlersOf('m.s')
     assert.equal(handlers.length, 2)
@@ -85,25 +85,25 @@ describe('di.registry：服务实例与拦截栈三元结构', () => {
   it('pushBinding 目标不存活时抛错', () => {
     const r = new Registry()
     assert.throws(
-      () => r.pushBinding({ bindingKey: 'bk', aspectModName: 'a', target: 'interface:IX', targetKey: 'ghost.s', method: null, proxyKey: 'interface:IX#*@0', handler: (() => {}) as any }),
+      () => r.pushBinding({ bindingKey: 'bk', proxyModName: 'a', target: 'interface:IX', targetKey: 'ghost.s', method: null, proxyKey: 'interface:IX#*@0', handler: (() => {}) as any }),
       /not alive/,
     )
   })
 
-  it('listBindingsOfAspect：按切面 Mod 名过滤存活绑定', () => {
+  it('listBindingsOfProxy：按切面 Mod 名过滤存活绑定', () => {
     const r = new Registry()
     r.registerInstance('m', 's', undefined, [], rawService('s'))
     const bk1 = bindingKeyOf('a1', 'interface:IX', 'run')
     const bk2 = bindingKeyOf('a2', 'interface:IX', 'run')
     const h = (async () => 'x') as any
-    r.pushBinding({ bindingKey: bk1, aspectModName: 'a1', target: 'interface:IX', targetKey: 'm.s', method: 'run', proxyKey: 'k1', handler: h })
-    r.pushBinding({ bindingKey: bk2, aspectModName: 'a2', target: 'interface:IX', targetKey: 'm.s', method: 'run', proxyKey: 'k2', handler: h })
+    r.pushBinding({ bindingKey: bk1, proxyModName: 'a1', target: 'interface:IX', targetKey: 'm.s', method: 'run', proxyKey: 'k1', handler: h })
+    r.pushBinding({ bindingKey: bk2, proxyModName: 'a2', target: 'interface:IX', targetKey: 'm.s', method: 'run', proxyKey: 'k2', handler: h })
 
     assert.deepEqual(
-      r.listBindingsOfAspect('a1').map((b) => b.bindingKey),
+      r.listBindingsOfProxy('a1').map((b) => b.bindingKey),
       [bk1],
     )
-    assert.equal(r.listBindingsOfAspect('ghost').length, 0)
+    assert.equal(r.listBindingsOfProxy('ghost').length, 0)
   })
 
   it('removeInstance 移除条目并释放标签，返回受影响 binding', () => {
@@ -111,7 +111,7 @@ describe('di.registry：服务实例与拦截栈三元结构', () => {
     r.registerInstance('m', 's', 'ITag', [], rawService('s'))
     r.tryOccupy('ITag', 'm', 's')
     const bk = bindingKeyOf('a', 'interface:IX', null)
-    r.pushBinding({ bindingKey: bk, aspectModName: 'a', target: 'interface:IX', targetKey: 'm.s', method: null, proxyKey: 'interface:IX#*@0', handler: (() => {}) as any })
+    r.pushBinding({ bindingKey: bk, proxyModName: 'a', target: 'interface:IX', targetKey: 'm.s', method: null, proxyKey: 'interface:IX#*@0', handler: (() => {}) as any })
 
     const affected = r.removeInstance('m.s')
     assert.equal(affected.length, 1)

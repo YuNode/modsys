@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
-import type { IMod, IProxyDef, IService, InterceptorHandler } from '../../../src/types.js'
+import type { IMod, IProxyDef, IService, ProxyHandler } from '../../../src/types.js'
 import { createHarness, type Harness } from '../../helpers/harness.js'
 import { payloadOf, recordEvents, type Recorder } from '../../helpers/timeline.js'
 import { installSequenceClock, uninstallClock } from '../../helpers/clock.js'
@@ -63,7 +63,7 @@ function segment(recorder: Recorder, start: 'mod:loading' | 'mod:unloading', occ
   return out
 }
 
-describe('integration/interceptor：绑定时机与 waiting', () => {
+describe('integration/proxy：绑定时机与 waiting', () => {
   it('绑定位于 onModLoaded 之后、mod:loaded 之前；观察到 mod:loaded 时拦截已生效', async () => {
     const h = createHarness()
     const recorder = recordEvents(h.bus)
@@ -159,7 +159,7 @@ describe('integration/interceptor：绑定时机与 waiting', () => {
   })
 })
 
-describe('integration/interceptor：绑定失败归属切面 Mod', () => {
+describe('integration/proxy：绑定失败归属切面 Mod', () => {
   it('handler 工厂抛错：不留半个切面（mod:error，无 proxy:bound，目标不受影响）', async () => {
     const h = createHarness()
     const recorder = recordEvents(h.bus)
@@ -252,7 +252,7 @@ describe('integration/interceptor：绑定失败归属切面 Mod', () => {
   })
 })
 
-describe('integration/interceptor：解绑与重绑', () => {
+describe('integration/proxy：解绑与重绑', () => {
   it('解绑位于 mod:unloading 之后、onModUnloading 之前；弹栈即时生效', async () => {
     const h = createHarness()
     const recorder = recordEvents(h.bus)
@@ -317,11 +317,11 @@ describe('integration/interceptor：解绑与重绑', () => {
   })
 })
 
-describe('integration/interceptor：工厂形态与目标形态', () => {
+describe('integration/proxy：工厂形态与目标形态', () => {
   it('handler 工厂异步返回：绑定等待工厂完成，bound 仍先于 mod:loaded', async () => {
     const h = createHarness()
     const recorder = recordEvents(h.bus)
-    const gate = deferred<InterceptorHandler>()
+    const gate = deferred<ProxyHandler>()
     const asp = aspect(
       'async-factory',
       [{ target: 'interface:IEchoService', method: 'hello', handler: () => gate.promise }],
@@ -383,7 +383,7 @@ describe('integration/interceptor：工厂形态与目标形态', () => {
   })
 })
 
-describe('integration/interceptor：叠加与顺序', () => {
+describe('integration/proxy：叠加与顺序', () => {
   it('跨切面按激活顺序嵌套，同切面按 proxies 声明序；重复 loadMods 不重复入栈', async () => {
     const h = createHarness()
     const calls: string[] = []
@@ -413,7 +413,7 @@ describe('integration/interceptor：叠加与顺序', () => {
   })
 })
 
-describe('integration/interceptor：中间件语义端到端', () => {
+describe('integration/proxy：中间件语义端到端', () => {
   it('改写入参与改写返回值', async () => {
     const h = createHarness()
     const asp = aspect('rewrite', [
@@ -490,7 +490,7 @@ describe('integration/interceptor：中间件语义端到端', () => {
   })
 })
 
-describe('integration/interceptor：函数形态服务', () => {
+describe('integration/proxy：函数形态服务', () => {
   it('method 缺省拦调用本身（ctx.method 为空串）；指定 method 拦属性', async () => {
     const h = createHarness()
     const greet: any = (name: string) => `hi ${name}`

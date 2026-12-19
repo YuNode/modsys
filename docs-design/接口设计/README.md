@@ -32,7 +32,7 @@
 - 切面即 Mod：`IMod.proxies`（`mode: 'wrap'`，可缺省），启停复用加载 / 卸载时序
 - 中间件语义：`ctx` + `next`、洋葱序、短路与入参 / 返回值改写、错误传播
 - 绑定 / waiting / 重绑规则、`proxy:bound` / `proxy:unbound` 事件（`mode: 'wrap'`）
-- 实现映射（`aop.interceptor` 模块）、MVP 边界与已知限制
+- 实现映射（`aop.service-proxy` 模块）、MVP 边界与已知限制
 
 ### 4. [service代理设计（replace 模式）](./service代理设计（replace 模式）.md)
 

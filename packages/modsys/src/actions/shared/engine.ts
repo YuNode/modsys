@@ -24,7 +24,7 @@ import { Registry, bindingKeyOf, serviceKey } from '../../runtime-support/di/reg
 import { parseDependency, type ParsedDependency } from '../../runtime-support/di/dependency.js'
 import { buildOptions, instantiateService } from '../../runtime-support/di/instantiator.js'
 import { dependentsClosure, topoSortLocal, type GraphServiceNode } from '../../runtime-support/graph/dep-graph.js'
-import { parseProxyTarget } from '../../runtime-support/aop/interceptor.js'
+import { parseProxyTarget } from '../../runtime-support/aop/service-proxy.js'
 import type { NormalizedProxyDef } from '../../runtime-support/aop/proxy.js'
 import { SysStateStore, proxyKeyOf, type ModRecord } from '../../sys-state/store.js'
 import { callModErrorHook, callModHook } from './lifecycle.js'
@@ -635,12 +635,12 @@ export class SharedEngine {
       for (const b of [...bound].reverse()) {
         if (b.mode === 'replace') {
           const rp = this.ctx.registry.popReplace(b.key)
-          if (rp) this.ctx.store.resetProxyWaiting(rp.aspectModName, rp.proxyKey)
+          if (rp) this.ctx.store.resetProxyWaiting(rp.proxyModName, rp.proxyKey)
         } else {
           const binding = this.ctx.registry.getBinding(b.key)
           this.ctx.registry.popBinding(b.key)
           if (binding) {
-            this.ctx.store.resetProxyWaiting(binding.aspectModName, binding.proxyKey)
+            this.ctx.store.resetProxyWaiting(binding.proxyModName, binding.proxyKey)
           }
         }
       }
@@ -722,7 +722,7 @@ export class SharedEngine {
 
     this.ctx.registry.pushBinding({
       bindingKey: bk,
-      aspectModName: modName,
+      proxyModName: modName,
       target,
       targetKey: targetEntry.key,
       method,
@@ -765,7 +765,7 @@ export class SharedEngine {
       )
     }
     const rk = this.ctx.registry.pushReplace({
-      aspectModName: modName,
+      proxyModName: modName,
       target: pd.target,
       targetKey,
       impl: produced as IService,
@@ -831,10 +831,10 @@ export class SharedEngine {
     const key = serviceKey(modName, tag)
     const affected = this.ctx.registry.removeInstance(key)
     for (const b of affected) {
-      this.ctx.store.resetProxyWaiting(b.aspectModName, b.proxyKey)
+      this.ctx.store.resetProxyWaiting(b.proxyModName, b.proxyKey)
         // replace 声明不受目标下线影响（代理实例独立存活），此处仅 wrap binding
         await this.emit('proxy:unbound', {
-          modName: b.aspectModName,
+          modName: b.proxyModName,
           target: b.target,
           mode: 'wrap',
           method: b.method,

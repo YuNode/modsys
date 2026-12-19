@@ -93,7 +93,7 @@ export interface IModLifecycle {
 /**
  * 单次拦截调用的上下文。target 为物理实例，禁止缓存（目标可能被替换）。
  */
-export interface InterceptorContext<TTarget extends object = IService> {
+export interface ProxyContext<TTarget extends object = IService> {
   /** 目标所属 Mod 名 */
   modName: string
   /** 目标服务标识 */
@@ -110,16 +110,16 @@ export interface InterceptorContext<TTarget extends object = IService> {
 /**
  * 拦截器中间件：await next() 继续链路（可改写结果）；不调用 next 即短路；next(args) 改写入参。
  */
-export type InterceptorHandler<TTarget extends object = IService> = (
-  ctx: InterceptorContext<TTarget>,
+export type ProxyHandler<TTarget extends object = IService> = (
+  ctx: ProxyContext<TTarget>,
   next: (args?: unknown[]) => Promise<unknown>,
 ) => Promise<unknown>
 
 /**
  * 中间件工厂。options 由容器按 dependencies 组装；允许异步（绑定时 await 工厂结果）。
  */
-export type InterceptorHandlerFactory<TTarget extends object = IService, Opts = any> =
-  (options: Opts) => InterceptorHandler<TTarget> | Promise<InterceptorHandler<TTarget>>
+export type ProxyHandlerFactory<TTarget extends object = IService, Opts = any> =
+  (options: Opts) => ProxyHandler<TTarget> | Promise<ProxyHandler<TTarget>>
 
 /** 代理模式：wrap=只包装调用行为（原拦截器）；replace=替换依赖解析的结果（稳定 proxy 背后可变目标） */
 export type ProxyMode = 'wrap' | 'replace'
@@ -144,7 +144,7 @@ export type IProxyDef<TTarget extends object = IService, Opts = any> =
       /** 依赖声明，语义与 IServiceDef.dependencies 完全一致（三种引用、别名规则、加载期校验） */
       dependencies?: DependencyDesc[]
       /** 中间件工厂：容器在绑定时按 dependencies 组装 options 并调用一次，得到实际执行的中间件 */
-      handler: InterceptorHandlerFactory<TTarget, Opts>
+      handler: ProxyHandlerFactory<TTarget, Opts>
     }
   | {
       mode: 'replace'

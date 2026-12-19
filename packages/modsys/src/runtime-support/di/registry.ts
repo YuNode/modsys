@@ -7,8 +7,8 @@
  * - replace 声明表：同一 target 允许多个声明方叠加，currentImpl = 最后激活者（嵌套），全部移除即回落 raw。
  */
 
-import type { DependencyDesc, InterfaceTag, InterceptorHandler, IService } from '../../types.js'
-import { createServiceProxy, type ActiveHandler } from '../aop/interceptor.js'
+import type { DependencyDesc, InterfaceTag, ProxyHandler, IService } from '../../types.js'
+import { createServiceProxy, type ActiveHandler } from '../aop/service-proxy.js'
 
 export function serviceKey(modName: string, serviceTag: string): string {
   return `${modName}.${serviceTag}`
@@ -19,8 +19,8 @@ export function serviceKey(modName: string, serviceTag: string): string {
  * seq = 该代理在切面 `proxies` 数组中的声明序：同一切面允许声明多个
  * 同 target / method 的拦截器（按声明序叠加），故键必须含声明序。
  */
-export function bindingKeyOf(aspectModName: string, target: string, method: string | null, seq = 0): string {
-  return `${aspectModName}|${target}|${method ?? '*'}|${seq}`
+export function bindingKeyOf(proxyModName: string, target: string, method: string | null, seq = 0): string {
+  return `${proxyModName}|${target}|${method ?? '*'}|${seq}`
 }
 
 export interface AliveServiceEntry {
@@ -39,21 +39,21 @@ export interface AliveServiceEntry {
 
 export interface BindingRecord {
   bindingKey: string
-  aspectModName: string
+  proxyModName: string
   /** 原始 target 描述（'interface:IXxx' 或 'mod:a.b'），非解析后的 key */
   target: string
   targetKey: string
   method: string | null
   /** store 侧拦截器记录键（proxyKeyOf）；目标下线重置 waiting 时定位用 */
   proxyKey: string
-  handler: InterceptorHandler<any>
+  handler: ProxyHandler<any>
 }
 
 /** replace 声明记录：代理实例归声明方所有，随其卸载即时失效 */
 export interface ReplaceRecord {
-  /** `${aspectModName}|${targetKey}`，全局唯一且稳定 */
+  /** `${proxyModName}|${targetKey}`，全局唯一且稳定 */
   recordKey: string
-  aspectModName: string
+  proxyModName: string
   /** 原始 target 描述（回滚 / 事件用） */
   target: string
   targetKey: string
@@ -69,8 +69,8 @@ interface TagOwner {
   serviceTag: string
 }
 
-export function replaceKeyOf(aspectModName: string, targetKey: string): string {
-  return `${aspectModName}|${targetKey}`
+export function replaceKeyOf(proxyModName: string, targetKey: string): string {
+  return `${proxyModName}|${targetKey}`
 }
 
 export class Registry {
@@ -203,8 +203,8 @@ export class Registry {
     return this.bindings.get(bindingKey)
   }
 
-  listBindingsOfAspect(modName: string): BindingRecord[] {
-    return [...this.bindings.values()].filter((b) => b.aspectModName === modName)
+  listBindingsOfProxy(modName: string): BindingRecord[] {
+    return [...this.bindings.values()].filter((b) => b.proxyModName === modName)
   }
 
   /* ------------------------------ replace 声明表 ------------------------------ */
@@ -214,7 +214,7 @@ export class Registry {
    * （引擎侧 key 唯一，正常路径不会发生；防御性处理避免叠加出幽灵层）。
    */
   pushReplace(record: Omit<ReplaceRecord, 'recordKey'>): string {
-    const recordKey = replaceKeyOf(record.aspectModName, record.targetKey)
+    const recordKey = replaceKeyOf(record.proxyModName, record.targetKey)
     const list = this.replaces.get(record.targetKey) ?? []
     const idx = list.findIndex((r) => r.recordKey === recordKey)
     if (idx >= 0) list.splice(idx, 1)
@@ -246,7 +246,7 @@ export class Registry {
   listReplacesOfAspect(modName: string): ReplaceRecord[] {
     const result: ReplaceRecord[] = []
     for (const list of this.replaces.values()) {
-      for (const r of list) if (r.aspectModName === modName) result.push(r)
+      for (const r of list) if (r.proxyModName === modName) result.push(r)
     }
     return result
   }

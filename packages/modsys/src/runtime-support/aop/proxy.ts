@@ -10,7 +10,7 @@ import type {
   IMod,
   IProxyDef,
   IServiceImpl,
-  InterceptorHandlerFactory,
+  ProxyHandlerFactory,
 } from '../../types.js'
 
 /** 归一化后的代理声明：seq 为合并数组下标 */
@@ -20,7 +20,7 @@ export type NormalizedProxyDef<TTarget extends object = any, Opts = any> =
       target: string
       method: string | null
       dependencies: DependencyDesc[]
-      handler: InterceptorHandlerFactory<TTarget, Opts>
+      handler: ProxyHandlerFactory<TTarget, Opts>
     }
   | {
       mode: 'replace'

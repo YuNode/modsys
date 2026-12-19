@@ -5,16 +5,16 @@ import {
   createServiceProxy,
   parseProxyTarget,
   type ActiveHandler,
-} from '../../../src/runtime-support/aop/interceptor.js'
-import type { InterceptorContext, InterceptorHandler } from '../../../src/types.js'
+} from '../../../src/runtime-support/aop/service-proxy.js'
+import type { ProxyContext, ProxyHandler } from '../../../src/types.js'
 
-function handler(fn: (ctx: InterceptorContext, next: (args?: unknown[]) => Promise<unknown>) => Promise<unknown>): InterceptorHandler {
-  return fn as InterceptorHandler
+function handler(fn: (ctx: ProxyContext, next: (args?: unknown[]) => Promise<unknown>) => Promise<unknown>): ProxyHandler {
+  return fn as ProxyHandler
 }
 
 const base = () => ({ modName: 'm', serviceTag: 's', method: 'run', target: {}, timestamp: 0 })
 
-describe('aop.interceptor：composeChain 中间件语义', () => {
+describe('aop.service-proxy：composeChain 中间件语义', () => {
   it('洋葱序：next 前正序、后逆序', async () => {
     const log: string[] = []
     const h1 = handler(async (_ctx, next) => {
@@ -120,7 +120,7 @@ describe('aop.interceptor：composeChain 中间件语义', () => {
   })
 })
 
-describe('aop.interceptor：稳定 Proxy 与形态陷阱', () => {
+describe('aop.service-proxy：稳定 Proxy 与形态陷阱', () => {
   it('对象形态：get 陷阱包装命中方法；未命中属性直接透传；同一方法缓存同一 runner', () => {
     const raw = {
       value: 10,

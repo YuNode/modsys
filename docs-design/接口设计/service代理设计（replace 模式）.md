@@ -58,7 +58,7 @@ export type IProxyDef<TTarget extends object = IService, Opts = any> =
       /** 依赖声明，语义与 IServiceDef.dependencies 完全一致 */
       dependencies?: DependencyDesc[]
       /** 中间件工厂：绑定时按 dependencies 组装 options 并调用一次（可 await） */
-      handler: InterceptorHandlerFactory<TTarget, Opts>
+      handler: ProxyHandlerFactory<TTarget, Opts>
     }
   | {
       mode: 'replace'
@@ -103,7 +103,7 @@ export interface IMod {
 
 ## 4. 生命周期
 
-- **创建**：随声明方 Mod 加载、且 target 存活（或已在）时创建代理实例；`serviceImpl` 允许异步工厂，语义同 `InterceptorHandlerFactory`；
+- **创建**：随声明方 Mod 加载、且 target 存活（或已在）时创建代理实例；`serviceImpl` 允许异步工厂，语义同 `ProxyHandlerFactory`；
 - **存活**：代理实例归声明方所有；target 后续被卸载**不影响**已创建的代理（它是完整实现，不是对 target 的转发）；若代理的 `dependencies` 里又引用了 target，按自身依赖规则 pending / 失败；
 - **失效**：声明方卸载即从声明表移除（proxy 回落 raw，已注入者同效）；不产生 `service:*` 事件（不占标签）；
 - **失败归属**：代理工厂失败 / `method` 校验失败 → 声明方 Mod 失败。
@@ -123,11 +123,11 @@ export interface IMod {
 ## 7. 实施记录（已落地）
 
 1. `types.ts`：新增 `ProxyMode` / `IProxyDef`（判别联合，wrap 分支内联）与 `IMod.proxies`；`ModEventMap` 增加 `proxy:bound` / `proxy:unbound`；
-2. `runtime-support/aop`：新增 `proxy.ts`（`normalizeProxies` 归一化 + 判别守卫）；`interceptor.ts` 的 `createServiceProxy` 增加可选 `getImpl()`（缺省恒为 raw，无行为变化），调用 receiver / 属性透传 / `ctx.target` 均取当前实现；
+2. `runtime-support/aop`：新增 `proxy.ts`（`normalizeProxies` 归一化 + 判别守卫）；`service-proxy.ts` 的 `createServiceProxy` 增加可选 `getImpl()`（缺省恒为 raw，无行为变化），调用 receiver / 属性透传 / `ctx.target` 均取当前实现；
 3. `di.registry`：新增 replace 声明表（`targetKey -> ReplaceRecord[]`，激活序，末尾最外层），`currentImplOf(key)` 供稳定 Proxy 实时分派；`registerInstance` 注入 `getImpl`；
 4. `sys-state/store`：`ProxyRecord` 增加 `mode` 字段；`ModRecord.proxies` 保存归一化声明；记录键仍由 `proxyKeyOf(target, method, seq)` 生成（seq = 归一化下标）；
 5. `actions/shared/engine.ts`：`bindProxies` → `bindProxies` / `bindOneProxy`（wrap / replace 分派）+ `bindReplace`；卸载 ③′ 按 mode 弹栈或移除声明；settle 按 mode 重绑；校验覆盖 `proxies`（含字段匹配）；`runtime` 不得声明 `proxies`；
-6. 测试：`test/integration/proxy/replace.test.ts` 新增 9 例（动态生效 / 引用稳定 / 属性透传 / 回落 / 嵌套 / waiting-settle / 失败归属 / options 组装 / `mod:` target / wrap 共存）；既有 `interceptor` 集成测试仅迁移事件名，行为断言不变。
+6. 测试：`test/integration/proxy/replace.test.ts` 新增 9 例（动态生效 / 引用稳定 / 属性透传 / 回落 / 嵌套 / waiting-settle / 失败归属 / options 组装 / `mod:` target / wrap 共存）；既有 wrap 集成测试（现 `test/integration/proxy/wrap.test.ts`）仅迁移事件名，行为断言不变。
 
 ## 8. MVP 边界与非目标
 
