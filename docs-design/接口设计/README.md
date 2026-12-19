@@ -43,6 +43,14 @@
 - 单任务 API `ISysService.replaceMods`：窗口最小化、失败与可选回滚语义
 - 事件复用与可选 `mod:replaced` 汇总、实现映射、MVP 边界与非目标
 
+### 5. [配置设计](./配置设计.md)
+
+配置的声明、解析与注入机制，**可选实践**。内容包括：
+
+- 双对象模型：`env`（探测环境 + 宿主全局默认，不合并）与 `args`（per-Mod 显式入参）各自独立注入；不注册为服务、不进事件、不可拦截，`IMod` 不设 config 字段
+- 引用语法：`env=sys:env` / `cfg=sys:args`（`sys:` 系统命名空间）；宿主经 `ISysOptions`（`runSys` / `loadMods` / `replaceMods`）设置并按 Mod 持久化；组合优先级移交消费方（推荐 Mod 内封装 ConfigService）
+- 规则与落地：解析分支、`sysOpts` 重建语义、失败归属、MVP 边界与落地清单
+
 ## 相关文档
 
 - [设计总览](../readme.md)
