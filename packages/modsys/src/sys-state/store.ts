@@ -9,7 +9,7 @@
 import type { IMod, IService, ModStatus, ProxyMode } from '../types.js'
 import { ModStatus as MS } from '../types.js'
 import { normalizeProxies, type NormalizedProxyDef } from '../runtime-support/aop/proxy.js'
-import { aggregate, assertTransition, canTransition, type InterceptorState } from './state-machine.js'
+import { aggregate, assertTransition, canTransition, type ProxyState } from './state-machine.js'
 import { probeEnv } from '../utils/env.js'
 
 export interface ServiceRecord {
@@ -26,13 +26,13 @@ export interface ServiceRecord {
   missing?: string[]
 }
 
-export interface InterceptorRecord {
+export interface ProxyRecord {
   modName: string
   target: string
   method: string | null
   /** wrap=调用链包装；replace=解析层替换（method 恒为 null） */
   mode: ProxyMode
-  state: InterceptorState
+  state: ProxyState
   /**
    * 绑定成功后写入的定位键：wrap → registry bindingKey；replace → registry replace recordKey。
    * 卸载 / 回滚据此弹栈或移除声明。
@@ -47,7 +47,7 @@ export interface ModRecord {
   services: Map<string, ServiceRecord>
   /** 归一化代理声明（IMod.proxies 声明序） */
   proxies: NormalizedProxyDef[]
-  interceptors: Map<string, InterceptorRecord> // key = interceptorKeyOf(target, method, seq)
+  proxyRecords: Map<string, ProxyRecord> // key = proxyKeyOf(target, method, seq)
   /** 钩子失败等 Mod 级失败的强制标记；重新加载开始时清除 */
   forcedError?: unknown
   /**
@@ -60,7 +60,7 @@ export interface ModRecord {
 /**
  * 代理记录键：含声明序 seq（同一目标允许同 target / method 的多条声明按序叠加）。
  */
-export function interceptorKeyOf(target: string, method: string | null, seq = 0): string {
+export function proxyKeyOf(target: string, method: string | null, seq = 0): string {
   return `${target}#${method ?? '*'}@${seq}`
 }
 
@@ -145,12 +145,12 @@ export class SysStateStore {
    * 处于 Error 的 Mod 不参与扫描：其残留的 waiting 记录来自失败的绑定，
    * 重试只会重复失败（失败切面不得被 settle「复活」）。
    */
-  findWaitingInterceptors(): Array<InterceptorRecord & { key: string }> {
-    const result: Array<InterceptorRecord & { key: string }> = []
+  findWaitingProxies(): Array<ProxyRecord & { key: string }> {
+    const result: Array<ProxyRecord & { key: string }> = []
     for (const mod of this.mods.values()) {
       if (mod.state === MS.Error) continue
-      for (const [key, ic] of mod.interceptors) {
-        if (ic.state === 'waiting') result.push({ ...ic, key })
+      for (const [key, pr] of mod.proxyRecords) {
+        if (pr.state === 'waiting') result.push({ ...pr, key })
       }
     }
     return result
@@ -180,11 +180,11 @@ export class SysStateStore {
       })
     }
     const proxies = normalizeProxies(def)
-    const interceptors = new Map<string, InterceptorRecord>()
+    const proxyRecords = new Map<string, ProxyRecord>()
     for (let i = 0; i < proxies.length; i++) {
       const pd = proxies[i]
-      const key = interceptorKeyOf(pd.target, pd.method ?? null, i)
-      interceptors.set(key, {
+      const key = proxyKeyOf(pd.target, pd.method ?? null, i)
+      proxyRecords.set(key, {
         modName: def.name,
         target: pd.target,
         method: pd.method ?? null,
@@ -192,7 +192,7 @@ export class SysStateStore {
         state: 'waiting',
       })
     }
-    const rec: ModRecord = { name: def.name, def, state: MS.Unloaded, services, interceptors, proxies }
+    const rec: ModRecord = { name: def.name, def, state: MS.Unloaded, services, proxyRecords, proxies }
     this.mods.set(def.name, rec)
     this.recompute(rec)
     return rec
@@ -319,37 +319,37 @@ export class SysStateStore {
     this.recompute(rec)
   }
 
-  markInterceptorBound(modName: string, key: string, bindingKey?: string): void {
+  markProxyBound(modName: string, key: string, bindingKey?: string): void {
     const rec = this.requireMod(modName)
-    const ic = rec.interceptors.get(key)
-    if (!ic) throw new Error(`[modsys] interceptor "${key}" not found in mod "${modName}"`)
-    if (ic.state !== 'waiting') {
-      throw new Error(`[modsys] interceptor "${key}" of mod "${modName}" cannot bind from ${ic.state}`)
+    const pr = rec.proxyRecords.get(key)
+    if (!pr) throw new Error(`[modsys] proxy record "${key}" not found in mod "${modName}"`)
+    if (pr.state !== 'waiting') {
+      throw new Error(`[modsys] proxy record "${key}" of mod "${modName}" cannot bind from ${pr.state}`)
     }
-    ic.state = 'active'
-    if (bindingKey) ic.bindingKey = bindingKey
+    pr.state = 'active'
+    if (bindingKey) pr.bindingKey = bindingKey
     this.recompute(rec)
   }
 
   /** 目标下线：绑定暂时失效，记录回退为 waiting（handler 由 registry 保留，重绑时复用） */
-  resetInterceptorWaiting(modName: string, key: string): void {
+  resetProxyWaiting(modName: string, key: string): void {
     const rec = this.requireMod(modName)
-    const ic = rec.interceptors.get(key)
-    if (!ic) return
-    if (ic.state !== 'active') return
-    ic.state = 'waiting'
+    const pr = rec.proxyRecords.get(key)
+    if (!pr) return
+    if (pr.state !== 'active') return
+    pr.state = 'waiting'
     this.recompute(rec)
   }
 
-  removeInterceptor(modName: string, key: string): void {
+  removeProxyRecord(modName: string, key: string): void {
     const rec = this.requireMod(modName)
-    rec.interceptors.delete(key)
+    rec.proxyRecords.delete(key)
     this.recompute(rec)
   }
 
-  clearInterceptors(modName: string): void {
+  clearProxyRecords(modName: string): void {
     const rec = this.requireMod(modName)
-    rec.interceptors.clear()
+    rec.proxyRecords.clear()
     this.recompute(rec)
   }
 
@@ -391,7 +391,7 @@ export class SysStateStore {
   /** Mod 状态恒等于服务 + 拦截器状态的聚合（forcedError 优先），禁止外部直写 */
   private recompute(rec: ModRecord): void {
     const serviceStates = [...rec.services.values()].map((s) => s.state)
-    const interceptorStates = [...rec.interceptors.values()].map((i) => i.state)
-    rec.state = rec.forcedError !== undefined ? MS.Error : aggregate({ serviceStates, interceptorStates })
+    const proxyStates = [...rec.proxyRecords.values()].map((i) => i.state)
+    rec.state = rec.forcedError !== undefined ? MS.Error : aggregate({ serviceStates, proxyStates })
   }
 }

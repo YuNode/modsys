@@ -40,40 +40,40 @@ describe('sys-state/state-machine：合法迁移表', () => {
 
 describe('sys-state/state-machine：聚合优先级', () => {
   it('Error > Pending > Loading/Unloading > Loaded > Unloaded（单服务）', () => {
-    assert.equal(aggregate({ serviceStates: [ModStatus.Unloaded], interceptorStates: [] }), ModStatus.Unloaded)
-    assert.equal(aggregate({ serviceStates: [ModStatus.Loaded], interceptorStates: [] }), ModStatus.Loaded)
-    assert.equal(aggregate({ serviceStates: [ModStatus.Loading], interceptorStates: [] }), ModStatus.Loading)
-    assert.equal(aggregate({ serviceStates: [ModStatus.Unloading], interceptorStates: [] }), ModStatus.Unloading)
-    assert.equal(aggregate({ serviceStates: [ModStatus.Pending], interceptorStates: [] }), ModStatus.Pending)
-    assert.equal(aggregate({ serviceStates: [ModStatus.Error], interceptorStates: [] }), ModStatus.Error)
+    assert.equal(aggregate({ serviceStates: [ModStatus.Unloaded], proxyStates: [] }), ModStatus.Unloaded)
+    assert.equal(aggregate({ serviceStates: [ModStatus.Loaded], proxyStates: [] }), ModStatus.Loaded)
+    assert.equal(aggregate({ serviceStates: [ModStatus.Loading], proxyStates: [] }), ModStatus.Loading)
+    assert.equal(aggregate({ serviceStates: [ModStatus.Unloading], proxyStates: [] }), ModStatus.Unloading)
+    assert.equal(aggregate({ serviceStates: [ModStatus.Pending], proxyStates: [] }), ModStatus.Pending)
+    assert.equal(aggregate({ serviceStates: [ModStatus.Error], proxyStates: [] }), ModStatus.Error)
   })
 
   it('多服务混合按优先级取最严重者；空集合 liveCount=0 → unloaded', () => {
     assert.equal(
-      aggregate({ serviceStates: [ModStatus.Loaded, ModStatus.Error, ModStatus.Loading], interceptorStates: [] }),
+      aggregate({ serviceStates: [ModStatus.Loaded, ModStatus.Error, ModStatus.Loading], proxyStates: [] }),
       ModStatus.Error,
     )
     assert.equal(
-      aggregate({ serviceStates: [ModStatus.Loaded, ModStatus.Pending, ModStatus.Loading], interceptorStates: [] }),
+      aggregate({ serviceStates: [ModStatus.Loaded, ModStatus.Pending, ModStatus.Loading], proxyStates: [] }),
       ModStatus.Pending,
     )
     assert.equal(
-      aggregate({ serviceStates: [ModStatus.Loaded, ModStatus.Unloading], interceptorStates: [] }),
+      aggregate({ serviceStates: [ModStatus.Loaded, ModStatus.Unloading], proxyStates: [] }),
       ModStatus.Unloading,
     )
-    assert.equal(aggregate({ serviceStates: [], interceptorStates: [] }), ModStatus.Unloaded)
+    assert.equal(aggregate({ serviceStates: [], proxyStates: [] }), ModStatus.Unloaded)
   })
 
   it('拦截器 waiting/active 等价按 loaded 参与聚合、不降级', () => {
-    assert.equal(aggregate({ serviceStates: [], interceptorStates: ['waiting'] }), ModStatus.Loaded)
-    assert.equal(aggregate({ serviceStates: [], interceptorStates: ['active'] }), ModStatus.Loaded)
+    assert.equal(aggregate({ serviceStates: [], proxyStates: ['waiting'] }), ModStatus.Loaded)
+    assert.equal(aggregate({ serviceStates: [], proxyStates: ['active'] }), ModStatus.Loaded)
     assert.equal(
-      aggregate({ serviceStates: [ModStatus.Pending], interceptorStates: ['active'] }),
+      aggregate({ serviceStates: [ModStatus.Pending], proxyStates: ['active'] }),
       ModStatus.Pending,
     )
   })
 
   it('纯切面 Mod（无服务、仅拦截器）聚合为 loaded', () => {
-    assert.equal(aggregate({ serviceStates: [], interceptorStates: ['waiting', 'active'] }), ModStatus.Loaded)
+    assert.equal(aggregate({ serviceStates: [], proxyStates: ['waiting', 'active'] }), ModStatus.Loaded)
   })
 })

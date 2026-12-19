@@ -124,14 +124,14 @@ async function loadBatch(mods, opts): Promise<BatchResult> {
    - 若为级联 Pending（保留旧实例）：先 `registry.release` + emit `service:unloaded` + `store.dropServiceInstance`（先销毁旧实例）；
    - `store.beginServiceLoad` → 重走单服务加载时序（`mod:loading` → … → `mod:loaded`）；
    - 激活失败归属**被激活方**（转 `Error`、发 `mod:error`）：`loadMods` 场景不计入本次调用结果（本批已成功仍 resolve），`runSys` 场景计入 `errors` 并以 `sys:error` 终态。
-2. **代理绑定**：遍历 `store.findWaitingInterceptors()`，目标与自身 `dependencies` 均已满足者按 mode 绑定（同 ⑧′），成功 `store.markInterceptorBound` + emit `proxy:bound`。
+2. **代理绑定**：遍历 `store.findWaitingProxies()`，目标与自身 `dependencies` 均已满足者按 mode 绑定（同 ⑧′），成功 `store.markProxyBound` + emit `proxy:bound`。
 3. **稳定性**：先到先赢；已进入 `Loaded` 的服务不因后续新实现上线而迁移。
 
 ## 7. 拦截器编排
 
 仅规定插入点与错误归属（机制语义见[《service代理设计（replace 模式）》](../../接口设计/service代理设计（replace 模式）.md)与[《service代理设计（wrap 模式）》](../../接口设计/service代理设计（wrap 模式）.md)）：
 
-- **加载侧 ⑧′**：`bindProxies(def)`——逐条处理归一化声明（seq = 合并下标）：目标（`interface:` / `mod:` 引用）当前有存活实例、且该代理 `dependencies` 全部满足才绑定；否则保持 `waiting`。wrap：解析 `dependencies` → 组装 options → 调用 `handler` 工厂（可 `await`）→ `registry.pushBinding` → `markInterceptorBound` → emit `proxy:bound(mode:'wrap')`。replace：组装 options → 实例化 `serviceImpl` → `registry.pushReplace`（稳定 proxy 的 `getImpl` 立即改指）→ `markInterceptorBound` → emit `proxy:bound(mode:'replace')`。任一步失败 → 声明方 Mod 走失败路径，本次已绑定项回退（wrap 弹栈、replace 移除声明）。
+- **加载侧 ⑧′**：`bindProxies(def)`——逐条处理归一化声明（seq = 归一化下标）：目标（`interface:` / `mod:` 引用）当前有存活实例、且该代理 `dependencies` 全部满足才绑定；否则保持 `waiting`。wrap：解析 `dependencies` → 组装 options → 调用 `handler` 工厂（可 `await`）→ `registry.pushBinding` → `markProxyBound` → emit `proxy:bound(mode:'wrap')`。replace：组装 options → 实例化 `serviceImpl` → `registry.pushReplace`（稳定 proxy 的 `getImpl` 立即改指）→ `markProxyBound` → emit `proxy:bound(mode:'replace')`。任一步失败 → 声明方 Mod 走失败路径，本次已绑定项回退（wrap 弹栈、replace 移除声明）。
 - **卸载侧 ③′**：先公告（`mod:unloading`）再让行为失效——wrap 弹栈、replace 移除声明（即时回落），随后 emit `proxy:unbound`。
 - **重绑**：wrap 目标被卸后由 §6 第 2 步经 settle 重新绑定到新实例，`proxy:bound` 重发（handler 复用）；replace 不随目标下线失效。
 
@@ -143,7 +143,7 @@ async function loadBatch(mods, opts): Promise<BatchResult> {
 
 | 动作 | 调用 |
 | --- | --- |
-| 状态读写 | `sys-state` store：`registerMod` / `beginServiceLoad` / `markServiceLoaded` / `markServiceError` / `markServicePending` / `beginServiceUnload` / `markServiceUnloaded` / `markServiceCascaded` / `dropServiceInstance` / `markModLoaded` / `findPending` / `findWaitingInterceptors` / `markInterceptorBound` / `clearInterceptors` |
+| 状态读写 | `sys-state` store：`registerMod` / `beginServiceLoad` / `markServiceLoaded` / `markServiceError` / `markServicePending` / `beginServiceUnload` / `markServiceUnloaded` / `markServiceCascaded` / `dropServiceInstance` / `markModLoaded` / `findPending` / `findWaitingProxies` / `markProxyBound` / `clearProxyRecords` |
 | 代理登记 | `di.registry`：`pushBinding` / `popBinding`（wrap）、`pushReplace` / `popReplace` / `currentImplOf`（replace） |
 | 依赖解析与组装 | `di.dependency`（三种引用 → `{ alias, kind, ref }`）、`di.instantiator`（类 / 工厂判定、组装 options、实例化） |
 | 标签 | `registry.checkConflict` / `tryOccupy` / `release` / 按标签与接口反查存活实例 |

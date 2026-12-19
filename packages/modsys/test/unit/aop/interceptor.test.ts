@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import {
   composeChain,
   createServiceProxy,
-  parseInterceptorTarget,
+  parseProxyTarget,
   type ActiveHandler,
 } from '../../../src/runtime-support/aop/interceptor.js'
 import type { InterceptorContext, InterceptorHandler } from '../../../src/types.js'
@@ -196,18 +196,18 @@ describe('aop.interceptor：稳定 Proxy 与形态陷阱', () => {
     assert.equal(await proxy.helper('z'), 'H(helper:z)')
   })
 
-  it('parseInterceptorTarget：仅接受 interface: / mod: 两种显式形式', () => {
-    assert.deepStrictEqual(parseInterceptorTarget('interface:IOrderService'), {
+  it('parseProxyTarget：仅接受 interface: / mod: 两种显式形式', () => {
+    assert.deepStrictEqual(parseProxyTarget('interface:IOrderService'), {
       kind: 'interface',
       interfaceTag: 'IOrderService',
     })
-    assert.deepStrictEqual(parseInterceptorTarget('mod:order.order'), {
+    assert.deepStrictEqual(parseProxyTarget('mod:order.order'), {
       kind: 'mod',
       modName: 'order',
       serviceTag: 'order',
     })
     for (const bad of ['order', 'interface:order', 'mod:order', 'mod:.x', 'mod:a.b.c']) {
-      assert.throws(() => parseInterceptorTarget(bad), /invalid interceptor target/, `应拒绝: ${bad}`)
+      assert.throws(() => parseProxyTarget(bad), /invalid proxy target/, `应拒绝: ${bad}`)
     }
   })
 })

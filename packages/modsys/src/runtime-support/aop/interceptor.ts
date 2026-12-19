@@ -11,17 +11,17 @@ import type { InterceptorContext, InterceptorHandler, InterfaceTag, IService } f
 import { now } from '../../utils/clock.js'
 
 /** 拦截器目标引用：'interface:IXxx' 或 'mod:<modName>.<serviceTag>'（不接受裸 tag） */
-export type InterceptorTargetRef =
+export type ProxyTargetRef =
   | { kind: 'interface'; interfaceTag: InterfaceTag }
   | { kind: 'mod'; modName: string; serviceTag: string }
 
 /** 解析拦截器 target；格式非法同步抛错（加载期报错） */
-export function parseInterceptorTarget(target: string): InterceptorTargetRef {
+export function parseProxyTarget(target: string): ProxyTargetRef {
   if (target.startsWith('interface:')) {
     const tag = target.slice('interface:'.length)
     if (!/^I\S+$/.test(tag)) {
       throw new Error(
-        `[modsys] invalid interceptor target "${target}": interface tag must start with "I" (got "${tag}")`,
+        `[modsys] invalid proxy target "${target}": interface tag must start with "I" (got "${tag}")`,
       )
     }
     return { kind: 'interface', interfaceTag: tag as InterfaceTag }
@@ -30,17 +30,17 @@ export function parseInterceptorTarget(target: string): InterceptorTargetRef {
     const rest = target.slice('mod:'.length)
     const dot = rest.indexOf('.')
     if (dot <= 0) {
-      throw new Error(`[modsys] invalid interceptor target "${target}": expected "mod:<modName>.<serviceTag>"`)
+      throw new Error(`[modsys] invalid proxy target "${target}": expected "mod:<modName>.<serviceTag>"`)
     }
     const modName = rest.slice(0, dot)
     const serviceTag = rest.slice(dot + 1)
     if (modName.length === 0 || serviceTag.length === 0 || serviceTag.includes('.')) {
-      throw new Error(`[modsys] invalid interceptor target "${target}": malformed "<modName>.<serviceTag>"`)
+      throw new Error(`[modsys] invalid proxy target "${target}": malformed "<modName>.<serviceTag>"`)
     }
     return { kind: 'mod', modName, serviceTag }
   }
   throw new Error(
-    `[modsys] invalid interceptor target "${target}": bare tag is not accepted; use "interface:IXxx" or "mod:<modName>.<serviceTag>"`,
+    `[modsys] invalid proxy target "${target}": bare tag is not accepted; use "interface:IXxx" or "mod:<modName>.<serviceTag>"`,
   )
 }
 

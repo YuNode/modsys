@@ -125,11 +125,9 @@ export interface IMod {
 1. `types.ts`：新增 `ProxyMode` / `IProxyDef`（判别联合，wrap 分支内联）与 `IMod.proxies`；`ModEventMap` 增加 `proxy:bound` / `proxy:unbound`；
 2. `runtime-support/aop`：新增 `proxy.ts`（`normalizeProxies` 归一化 + 判别守卫）；`interceptor.ts` 的 `createServiceProxy` 增加可选 `getImpl()`（缺省恒为 raw，无行为变化），调用 receiver / 属性透传 / `ctx.target` 均取当前实现；
 3. `di.registry`：新增 replace 声明表（`targetKey -> ReplaceRecord[]`，激活序，末尾最外层），`currentImplOf(key)` 供稳定 Proxy 实时分派；`registerInstance` 注入 `getImpl`；
-4. `sys-state/store`：`InterceptorRecord` 增加 `mode` 字段；`ModRecord.proxies` 保存归一化声明；记录键仍由 `interceptorKeyOf(target, method, seq)` 生成（seq = 归一化下标）；
-5. `actions/shared/engine.ts`：`bindInterceptors` → `bindProxies` / `bindOneProxy`（wrap / replace 分派）+ `bindReplace`；卸载 ③′ 按 mode 弹栈或移除声明；settle 按 mode 重绑；校验覆盖 `proxies`（含字段匹配）；`runtime` 不得声明 `proxies`；
+4. `sys-state/store`：`ProxyRecord` 增加 `mode` 字段；`ModRecord.proxies` 保存归一化声明；记录键仍由 `proxyKeyOf(target, method, seq)` 生成（seq = 归一化下标）；
+5. `actions/shared/engine.ts`：`bindProxies` → `bindProxies` / `bindOneProxy`（wrap / replace 分派）+ `bindReplace`；卸载 ③′ 按 mode 弹栈或移除声明；settle 按 mode 重绑；校验覆盖 `proxies`（含字段匹配）；`runtime` 不得声明 `proxies`；
 6. 测试：`test/integration/proxy/replace.test.ts` 新增 9 例（动态生效 / 引用稳定 / 属性透传 / 回落 / 嵌套 / waiting-settle / 失败归属 / options 组装 / `mod:` target / wrap 共存）；既有 `interceptor` 集成测试仅迁移事件名，行为断言不变。
-
-**命名说明**：内部结构（`InterceptorRecord` / `interceptorKeyOf` / `findWaitingInterceptors` 等）暂保留原名，仅对外契约收拢到 proxies 家族；后续可另行清理内部命名。
 
 ## 8. MVP 边界与非目标
 

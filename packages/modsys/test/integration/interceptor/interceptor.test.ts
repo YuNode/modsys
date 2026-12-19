@@ -98,7 +98,7 @@ describe('integration/interceptor：绑定时机与 waiting', () => {
     ])
   })
 
-  it('目标未加载：进入 waiting 不算失败；目标上线后 settle 顺带绑定并广播 interceptor:bound', async () => {
+  it('目标未加载：进入 waiting 不算失败；目标上线后 settle 顺带绑定并广播 proxy:bound', async () => {
     const h = createHarness()
     const recorder = recordEvents(h.bus)
     const asp = aspect('aspect', [
@@ -107,7 +107,7 @@ describe('integration/interceptor：绑定时机与 waiting', () => {
 
     const first = await h.loadMods([asp])
     assert.deepEqual(first.succeeded, ['aspect'], 'waiting 不视为失败')
-    assert.deepEqual(recorder.names(), ['mod:loading', 'mod:loaded'], 'waiting 期间无 interceptor:bound')
+    assert.deepEqual(recorder.names(), ['mod:loading', 'mod:loaded'], 'waiting 期间无 proxy:bound')
 
     const second = await h.loadMods([targetMod()])
     assert.deepEqual(second.succeeded, ['target'])
@@ -160,7 +160,7 @@ describe('integration/interceptor：绑定时机与 waiting', () => {
 })
 
 describe('integration/interceptor：绑定失败归属切面 Mod', () => {
-  it('handler 工厂抛错：不留半个切面（mod:error，无 interceptor:bound，目标不受影响）', async () => {
+  it('handler 工厂抛错：不留半个切面（mod:error，无 proxy:bound，目标不受影响）', async () => {
     const h = createHarness()
     const recorder = recordEvents(h.bus)
     const bad = aspect(
@@ -280,7 +280,7 @@ describe('integration/interceptor：解绑与重绑', () => {
     assert.deepEqual(calls, ['hello bob'], 'unbound 观测时弹栈已生效')
   })
 
-  it('目标被卸由仍存活切面重绑：重发 interceptor:bound，已实例化的 handler 复用', async () => {
+  it('目标被卸由仍存活切面重绑：重发 proxy:bound，已实例化的 handler 复用', async () => {
     const h = createHarness()
     let factories = 0
     const asp = aspect('aspect', [

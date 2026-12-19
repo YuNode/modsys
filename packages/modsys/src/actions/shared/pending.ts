@@ -3,7 +3,7 @@
  *
  * 1. 服务激活：仍处 Pending 且依赖已满足者自动重新 Loading（级联 Pending 先销毁旧实例）；
  *    失败归属被激活方（转 Error、发 mod:error），不改变其它 Mod 的结果。
- * 2. 拦截器绑定：waiting 拦截器在目标 / 自身依赖就绪后绑定，成功广播 interceptor:bound。
+ * 2. 代理绑定：waiting 代理在目标 / 自身依赖就绪后绑定，成功广播 proxy:bound。
  */
 
 import type { ModErrorEntry } from '../../types.js'
@@ -23,7 +23,7 @@ export async function settle(engine: SharedEngine): Promise<SettleResult> {
   result.activated.push(...act.activated)
   result.autoErrors.push(...act.autoErrors)
 
-  const bindFailures = await engine.settleBindWaitingInterceptors()
+  const bindFailures = await engine.settleBindWaitingProxies()
   result.autoErrors.push(...bindFailures)
 
   return result

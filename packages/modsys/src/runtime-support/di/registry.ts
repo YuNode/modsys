@@ -44,8 +44,8 @@ export interface BindingRecord {
   target: string
   targetKey: string
   method: string | null
-  /** store 侧拦截器记录键（interceptorKeyOf）；目标下线重置 waiting 时定位用 */
-  interceptorKey: string
+  /** store 侧拦截器记录键（proxyKeyOf）；目标下线重置 waiting 时定位用 */
+  proxyKey: string
   handler: InterceptorHandler<any>
 }
 
@@ -60,7 +60,7 @@ export interface ReplaceRecord {
   /** 代理实现实例（物理对象，经稳定 proxy 的 getImpl 分派） */
   impl: IService
   /** store 侧记录键；绑定失败回滚 / 解绑时定位用 */
-  interceptorKey: string
+  proxyKey: string
 }
 
 interface TagOwner {
@@ -181,7 +181,7 @@ export class Registry {
   pushBinding(record: BindingRecord): void {
     const entry = this.entries.get(record.targetKey)
     if (!entry) {
-      throw new Error(`[modsys] cannot bind interceptor: target "${record.targetKey}" is not alive`)
+      throw new Error(`[modsys] cannot bind proxy: target "${record.targetKey}" is not alive`)
     }
     this.bindings.set(record.bindingKey, record)
     entry.stack.push(record.bindingKey)

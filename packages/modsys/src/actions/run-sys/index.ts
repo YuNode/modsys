@@ -6,7 +6,7 @@
  * 不纳入 sys:error 体系）→ 入队加载用户 Mods → 本批任务彻底结束后发出终态事件。
  *
  * 终态契约：runtime 前置同步加载成功的前提下，每个批次 sys:ready 与 sys:error
- * 必有且只有一个被 emit；所有 mod:* / service:* / interceptor:* 事件先于终态事件派发完毕。
+ * 必有且只有一个被 emit；所有 mod:* / service:* / proxy:* 事件先于终态事件派发完毕。
  */
 
 import type { IMod, ISysOptions, ModErrorEntry, SysErrorPayload } from '../../types.js'

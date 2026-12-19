@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { EventBus } from '../../../src/events/bus.js'
-import { SysStateStore, interceptorKeyOf } from '../../../src/sys-state/store.js'
+import { SysStateStore, proxyKeyOf } from '../../../src/sys-state/store.js'
 import { ModStatus } from '../../../src/types.js'
 
 function setup() {
@@ -31,8 +31,8 @@ describe('sys-state/store：登记与不变量', () => {
       ['a', 'b'],
     )
     assert.equal(rec.services.get('a')!.state, ModStatus.Unloaded)
-    const key = interceptorKeyOf('interface:IOrderService', 'run')
-    assert.equal(rec.interceptors.get(key)!.state, 'waiting')
+    const key = proxyKeyOf('interface:IOrderService', 'run')
+    assert.equal(rec.proxyRecords.get(key)!.state, 'waiting')
     // waiting 等价 loaded：纯切面部分不会把 Mod 拉低（但本例还有未加载服务，整体为 unloaded）
     assert.equal(store.listMods().length, 1)
   })
@@ -193,22 +193,22 @@ describe('sys-state/store：Pending / 级联 / 卸载 / 拦截器', () => {
     store.beginServiceUnload('m', 'a')
     store.markServiceUnloaded('m', 'a')
     // 等待中的拦截器仍使聚合保持 loaded，需先移除拦截器记录才能整体卸载
-    store.clearInterceptors('m')
+    store.clearProxyRecords('m')
     store.unregisterMod('m')
     assert.equal(store.hasMod('m'), false)
   })
 
   it('拦截器状态：waiting→active 单向；重置回 waiting；移除记录', () => {
     const { store } = setup()
-    const key = interceptorKeyOf('interface:IOrderService', 'run')
-    store.markInterceptorBound('m', key)
-    assert.equal(store.getMod('m')!.interceptors.get(key)!.state, 'active')
-    assert.throws(() => store.markInterceptorBound('m', key), /cannot bind/)
+    const key = proxyKeyOf('interface:IOrderService', 'run')
+    store.markProxyBound('m', key)
+    assert.equal(store.getMod('m')!.proxyRecords.get(key)!.state, 'active')
+    assert.throws(() => store.markProxyBound('m', key), /cannot bind/)
 
-    store.resetInterceptorWaiting('m', key)
-    assert.equal(store.getMod('m')!.interceptors.get(key)!.state, 'waiting')
+    store.resetProxyWaiting('m', key)
+    assert.equal(store.getMod('m')!.proxyRecords.get(key)!.state, 'waiting')
 
-    store.removeInterceptor('m', key)
-    assert.equal(store.getMod('m')!.interceptors.size, 0)
+    store.removeProxyRecord('m', key)
+    assert.equal(store.getMod('m')!.proxyRecords.size, 0)
   })
 })

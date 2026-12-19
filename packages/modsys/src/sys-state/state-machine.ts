@@ -30,7 +30,7 @@ export function assertTransition(from: ModStatus, to: ModStatus): void {
 }
 
 /** 拦截器状态（独立两态，不复用 ModStatus） */
-export type InterceptorState = 'waiting' | 'active'
+export type ProxyState = 'waiting' | 'active'
 
 const RANK: Record<ModStatus, number> = {
   [ModStatus.Unloaded]: 1,
@@ -43,7 +43,7 @@ const RANK: Record<ModStatus, number> = {
 
 export interface AggregateInput {
   serviceStates: ModStatus[]
-  interceptorStates: InterceptorState[]
+  proxyStates: ProxyState[]
 }
 
 /**
@@ -52,12 +52,12 @@ export interface AggregateInput {
  * - liveCount = 0（既无服务也无拦截器）返回 unloaded——纯切面 Mod 据此可聚合为 loaded。
  */
 export function aggregate(input: AggregateInput): ModStatus {
-  const { serviceStates, interceptorStates } = input
-  const liveCount = serviceStates.length + interceptorStates.length
+  const { serviceStates, proxyStates } = input
+  const liveCount = serviceStates.length + proxyStates.length
   if (liveCount === 0) return ModStatus.Unloaded
   const states: ModStatus[] = [
     ...serviceStates,
-    ...interceptorStates.map(() => ModStatus.Loaded as ModStatus),
+    ...proxyStates.map(() => ModStatus.Loaded as ModStatus),
   ]
   return states.reduce((a, b) => (RANK[b] > RANK[a] ? b : a))
 }
