@@ -63,7 +63,7 @@ export function createSysObserverMod(
         {
           serviceTag: 'observer',
           serviceImpl: Observer,
-          dependencies: ['event=interface:IEventService', 'sys=interface:ISysService'],
+          dependencies: ['event=mod:runtime.eventService', 'sys=mod:runtime.sysService'],
         },
       ],
     },

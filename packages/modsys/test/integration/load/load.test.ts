@@ -344,7 +344,7 @@ describe('integration/load：DI 校验、冲突预检与重入防护', () => {
     const mod = makeMod({
       name: 'reentrant',
       serviceDefs: [
-        makeServiceDef({ serviceTag: 'svc', serviceImpl: Reentrant, dependencies: ['sys=interface:ISysService'] }),
+        makeServiceDef({ serviceTag: 'svc', serviceImpl: Reentrant, dependencies: ['sys=mod:runtime.sysService'] }),
       ],
     })
 

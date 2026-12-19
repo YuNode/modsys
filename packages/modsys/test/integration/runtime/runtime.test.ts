@@ -65,18 +65,18 @@ describe('integration/runtime：内置 runtime Mod 的前置同步加载', () =>
     const svcTags = b.recorder.timeline
       .filter((t) => t.type === 'event' && t.name === 'service:loaded')
       .map((t) => (t.type === 'event' ? (t.payload as { serviceTag: string }).serviceTag : ''))
-    assert.deepEqual(svcTags, ['event', 'sys'], '两个服务逐个广播 service:loaded')
+    assert.deepEqual(svcTags, ['eventService', 'sysService'], '两个服务逐个广播 service:loaded')
 
     const loaded = b.recorder.timeline.find((t) => t.type === 'event' && t.name === 'mod:loaded')
     assert.ok(loaded && loaded.type === 'event')
     const loadedPayload = loaded.payload as { mod: IMod; instancedServices: Record<string, unknown> }
     assert.equal(loadedPayload.mod.name, 'runtime')
-    assert.deepEqual(Object.keys(loadedPayload.instancedServices), ['event', 'sys'])
+    assert.deepEqual(Object.keys(loadedPayload.instancedServices), ['eventService', 'sysService'])
 
     // 接口标签即时占用：宿主 Mod 可经接口引用注入 ISysService / IEventService
-    assert.equal(b.registry.findInterfaceOwner('IEventService')?.key, serviceKey('runtime', 'event'))
-    assert.equal(b.registry.findInterfaceOwner('ISysService')?.key, serviceKey('runtime', 'sys'))
-    assert.ok(b.registry.getInstance(serviceKey('runtime', 'sys')), 'sys 服务实例已登记')
+    assert.equal(b.registry.findInterfaceOwner('IEventService')?.key, serviceKey('runtime', 'eventService'))
+    assert.equal(b.registry.findInterfaceOwner('ISysService')?.key, serviceKey('runtime', 'sysService'))
+    assert.ok(b.registry.getInstance(serviceKey('runtime', 'sysService')), 'sysService 服务实例已登记')
   })
 
   it('先于用户 Mods 加载：runtime 事件全部派发完毕后，用户 Mod 才开始加载时序', async () => {
@@ -186,7 +186,7 @@ describe('integration/runtime：服务契约面（IEventService / ISysService）
     const mod = makeMod({
       name: 'facade',
       serviceDefs: [
-        makeServiceDef({ serviceTag: 'svc', serviceImpl: EventFacade, dependencies: ['event=interface:IEventService'] }),
+        makeServiceDef({ serviceTag: 'svc', serviceImpl: EventFacade, dependencies: ['event=mod:runtime.eventService'] }),
       ],
     })
     const outcome = await h.loadMods([mod])

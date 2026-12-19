@@ -48,7 +48,7 @@ export function createHarness(): Harness {
   // 与 runSys 相同：runtime 必须同步前置加载成功，否则测试无意义
   new SharedEngine(ctx).preloadRuntimeSync(runtimeMod)
 
-  const sysEntry = registry.getInstance(serviceKey('runtime', 'sys'))
+  const sysEntry = registry.getInstance(serviceKey('runtime', 'sysService'))
   if (!sysEntry) throw new Error('[test] runtime sys service not registered')
 
   return {

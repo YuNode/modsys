@@ -303,7 +303,7 @@ describe('integration/unload：失败回滚与 runtime 保护', () => {
     const mod = makeMod({
       name: 'reentrant-unload',
       serviceDefs: [
-        makeServiceDef({ serviceTag: 'svc', serviceImpl: Reentrant, dependencies: ['sys=interface:ISysService'] }),
+        makeServiceDef({ serviceTag: 'svc', serviceImpl: Reentrant, dependencies: ['sys=mod:runtime.sysService'] }),
       ],
     })
     const payload = await h.loadMods([mod]).then(

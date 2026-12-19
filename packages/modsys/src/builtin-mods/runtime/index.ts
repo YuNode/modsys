@@ -1,8 +1,8 @@
 /**
  * builtin-mods/runtime：内置 runtime Mod 的装配。
  *
- * - eventServiceDef（tag `event`，接口 `IEventService`）→ 包装 EventBus；
- * - sysServiceDef（tag `sys`，接口 `ISysService`）→ 组合 loadMods / unloadMods / replaceMods 三个用例；
+ * - eventServiceDef（tag `eventService`，接口 `IEventService`）→ 包装 EventBus；
+ * - sysServiceDef（tag `sysService`，接口 `ISysService`）→ 组合 loadMods / unloadMods / replaceMods 三个用例；
  * - 两个工厂**必须同步**（直接返回实例）；由 actions/run-sys 在同步前置阶段加载。
  */
 
@@ -22,13 +22,13 @@ export interface RuntimeModDeps {
 
 export function assembleRuntimeMod(deps: RuntimeModDeps): IMod {
   const eventServiceDef: IServiceDef<EventServiceImpl> = {
-    serviceTag: 'event',
+    serviceTag: 'eventService',
     serviceInterfaceTag: 'IEventService',
     serviceImpl: () => new EventServiceImpl(deps.bus),
   }
 
-  const sysServiceDef: IServiceDef<SysServiceImpl, { event: IEventService }> = {
-    serviceTag: 'sys',
+  const sysServiceDef: IServiceDef<SysServiceImpl, { eventService: IEventService }> = {
+    serviceTag: 'sysService',
     serviceInterfaceTag: 'ISysService',
     serviceImpl: () =>
       new SysServiceImpl({
@@ -36,7 +36,7 @@ export function assembleRuntimeMod(deps: RuntimeModDeps): IMod {
         unloadMods: deps.unloadMods,
         replaceMods: deps.replaceMods,
       }),
-    dependencies: ['event'],
+    dependencies: ['eventService'],
   }
 
   const runtimeMod: IMod = {
