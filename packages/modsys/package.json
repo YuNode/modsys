@@ -1,7 +1,7 @@
 {
   "name": "modsys",
-  "version": "0.1.0",
-  "description": "模块化、依赖注入框架：所有功能由 Mod 组成，系统能力（ISysService / IEventService）也由内置 runtime Mod 以 service 形式提供",
+  "version": "0.1.4",
+  "description": "A modular + dependency injection framework: every feature is composed of Mods, and the system's own capabilities (ISysService / IEventService) are provided as services by the built-in runtime Mod",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -12,6 +12,7 @@
     }
   },
   "files": [
+    "README.md",
     "dist"
   ],
   "scripts": {
