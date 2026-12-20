@@ -1,6 +1,6 @@
 # Defining Mods and Services
 
-> 中文版本：[定义 Mod 与服务](./02-定义Mod与服务.zh.md)
+> 中文版本：[定义 Mod 与服务](./02-defining-mods-and-services.zh.md)
 
 ## `IMod`: Mod Definition
 
@@ -82,7 +82,7 @@ const greetServiceDef: IServiceDef<GreetFn, { logger: ILoggerService }> = {
 | Cross-Mod reference | `"mod:runtime.eventService"` | `eventService` | fetches a service from the target Mod; subject to visibility; if the target isn't loaded this Mod goes Pending |
 | Cross-Mod reference (aliased) | `"token=mod:auth.token"` | `token` | the alias is the options key |
 | Interface reference | `"t=interface:ITokenService"` | `t` | **alias required**; looks up a live implementation in the interface registry; Pending when no provider exists |
-| System namespace | `"env=sys:env"` / `"cfg=sys:args"` | `env` / `cfg` | injects runtime context values rather than services; never missing; see [Configuration](./07-配置.md) |
+| System namespace | `"env=sys:env"` / `"cfg=sys:args"` | `env` / `cfg` | injects runtime context values rather than services; never missing; see [Configuration](./07-configuration.md) |
 
 Key rules:
 
@@ -181,5 +181,5 @@ Problem: poor readability, hard to reuse and test; when a conflict or exception 
 
 ## Next Steps
 
-- Startup batches, observing success/failure → [Starting Up and Observing Success/Failure](./03-启动与感知成败.md)
-- Services need initialization/cleanup hooks → [Lifecycle and Events](./04-生命周期与事件.md)
+- Startup batches, observing success/failure → [Starting Up and Observing Success/Failure](./03-startup-and-observing-outcomes.md)
+- Services need initialization/cleanup hooks → [Lifecycle and Events](./04-lifecycle-and-events.md)

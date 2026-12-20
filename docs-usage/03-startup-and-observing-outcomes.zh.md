@@ -1,6 +1,6 @@
 # 启动与感知成败
 
-> English version: [Starting Up and Observing Success/Failure](./03-启动与感知成败.md)
+> English version: [Starting Up and Observing Success/Failure](./03-startup-and-observing-outcomes.md)
 
 ## `runSys`：引导入口
 
@@ -10,7 +10,7 @@ runSys(mods: IMod[], opts?: ISysOptions): void
 
 - 框架**自动前置加载内置 `runtime` Mod**（提供 `ISysService` / `IEventService`），调用方不需要也不应该传入它；传入名为 `runtime` 的 Mod 会直接报错。
 - **返回 `void`**：本批加载的完成 / 失败不通过返回值表达，一律通过**事件**感知。
-- 第二参数 `opts` 为可选的系统级输入（`env` / `modArgs`），见[配置](./07-配置.zh.md)。
+- 第二参数 `opts` 为可选的系统级输入（`env` / `modArgs`），见[配置](./07-configuration.zh.md)。
 
 ### 终态契约（互斥且恰好一次）
 
@@ -198,7 +198,7 @@ class BootstrapService {
 - 动态卸载一批 Mod；语义与 `loadMods` 对称（fail-fast，全部成功 resolve，否则 reject `SysErrorPayload`，其中 `errors` 为该批卸载失败的条目、`aborted` 为因此未尝试卸载的 mod 名）。
 - **卸载 `runtime` 属非法请求，按失败处理。**
 - 多 Mod 卸载按传入顺序处理，调用方需自行保证顺序（建议先卸依赖方）。
-- 卸载具有**级联性**：所有直接 / 间接依赖被卸 Mod 的服务转 `Pending`，详见[动态加载、卸载与替换](./05-动态加载卸载与替换.zh.md)。
+- 卸载具有**级联性**：所有直接 / 间接依赖被卸 Mod 的服务转 `Pending`，详见[动态加载、卸载与替换](./05-dynamic-loading-unloading-and-replacement.zh.md)。
 
 ### `ILoadModsOptions`
 
@@ -238,5 +238,5 @@ event.on("sys:error", async ({ errors, aborted }) => {
 
 ## 下一步
 
-- 想在加载 / 卸载时做资源初始化与清理 → [生命周期与事件](./04-生命周期与事件.zh.md)
-- 理解 Pending、级联下线与替换 → [动态加载、卸载与替换](./05-动态加载卸载与替换.zh.md)
+- 想在加载 / 卸载时做资源初始化与清理 → [生命周期与事件](./04-lifecycle-and-events.zh.md)
+- 理解 Pending、级联下线与替换 → [动态加载、卸载与替换](./05-dynamic-loading-unloading-and-replacement.zh.md)

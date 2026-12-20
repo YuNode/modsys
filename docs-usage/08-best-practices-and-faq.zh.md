@@ -1,6 +1,6 @@
 # 最佳实践与 FAQ
 
-> English version: [Best Practices and FAQ](./08-最佳实践与FAQ.md)
+> English version: [Best Practices and FAQ](./08-best-practices-and-faq.md)
 
 ## 代码风格清单
 
@@ -44,7 +44,7 @@ class Good {
 
 ### 2. 没有观测 Mod，成败静默
 
-`runSys` 返回 `void`、也不向调用方抛错。要么有已加载 Mod 注入 `IEventService` 监听 `sys:ready` / `sys:error`（service 构造器 / 工厂，或 `IMod.lifecycle` 工厂），要么整批成败对宿主完全不可见。且观测 Mod 必须排在可能失败的 Mod **之前**（fail-fast 会先中止它）。标准观测 Mod 见[启动与感知成败](./03-启动与感知成败.zh.md)。
+`runSys` 返回 `void`、也不向调用方抛错。要么有已加载 Mod 注入 `IEventService` 监听 `sys:ready` / `sys:error`（service 构造器 / 工厂，或 `IMod.lifecycle` 工厂），要么整批成败对宿主完全不可见。且观测 Mod 必须排在可能失败的 Mod **之前**（fail-fast 会先中止它）。标准观测 Mod 见[启动与感知成败](./03-startup-and-observing-outcomes.zh.md)。
 
 ### 3. 对 Pending 服务的旧引用调用
 
@@ -97,7 +97,7 @@ A：可以。`IService = object`，函数形态由工厂返回即可，DI 用法
 A：不会，二者独立注入、互不合并，组合优先级移交消费方（推荐 Mod 内封装 ConfigService：args 是显式意图优先，env 是环境事实兜底）。`env` 的探测环境同名键覆盖宿主默认值（部署权威）。
 
 **Q：自定义事件怎么写？**
-A：通过 declaration merging 向 `ModEventMap` 追加条目（见[生命周期与事件](./04-生命周期与事件.zh.md)），不要在调用侧放宽为 `string` / `any`。
+A：通过 declaration merging 向 `ModEventMap` 追加条目（见[生命周期与事件](./04-lifecycle-and-events.zh.md)），不要在调用侧放宽为 `string` / `any`。
 
 **Q：除了本文档还有哪里可以参考？**
 A：机制原理与设计取舍见 [设计文档](../docs-design/readme.md)；包内类型定义（`packages/modsys/src/types.ts`）是契约的唯一事实来源，IDE 悬停即可查看完整注释。

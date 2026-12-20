@@ -1,6 +1,6 @@
 # Lifecycle and Events
 
-> 中文版本：[生命周期与事件](./04-生命周期与事件.zh.md)
+> 中文版本：[生命周期与事件](./04-lifecycle-and-events.zh.md)
 
 modsys offers two sets of "timing" capabilities:
 
@@ -194,5 +194,5 @@ event.on("order:created", ({ orderId, amount }) => { /* types inferred automatic
 
 ## Next Steps
 
-- Dynamic load, unload, replacement → [Dynamic Loading, Unloading, and Replacement](./05-动态加载卸载与替换.md)
-- Extension techniques without touching the target Mod's source → [Advanced Proxies](./06-代理进阶.md)
+- Dynamic load, unload, replacement → [Dynamic Loading, Unloading, and Replacement](./05-dynamic-loading-unloading-and-replacement.md)
+- Extension techniques without touching the target Mod's source → [Advanced Proxies](./06-advanced-proxies.md)

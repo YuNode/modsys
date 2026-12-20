@@ -1,6 +1,6 @@
 # 快速开始
 
-> English version: [Quick Start](./01-快速开始.md)
+> English version: [Quick Start](./01-quick-start.md)
 
 ## 安装
 
@@ -57,7 +57,7 @@ export const loggerMod: IMod = {
 runSys([loggerMod])
 ```
 
-运行后控制台输出 `[logger] all mods ready`。注意：**成败对宿主不静默**——如果你删掉 Logger 里的事件监听，整批加载无论成败都不会有任何提示（见[启动与感知成败](./03-启动与感知成败.zh.md)的「观测前提」）。
+运行后控制台输出 `[logger] all mods ready`。注意：**成败对宿主不静默**——如果你删掉 Logger 里的事件监听，整批加载无论成败都不会有任何提示（见[启动与感知成败](./03-startup-and-observing-outcomes.zh.md)的「观测前提」）。
 
 ## 核心概念速览
 
@@ -138,11 +138,11 @@ await sys.unloadMods([authMod])   // order 的 token 依赖转 Pending（等待�
 await sys.loadMods([authModV2])   // settle 扫描自动激活 order
 ```
 
-> 依赖引用的三种形式、可见性规则、函数形态服务等细节见 [定义 Mod 与服务](./02-定义Mod与服务.zh.md)；动态加载 / 卸载的完整语义见 [动态加载、卸载与替换](./05-动态加载卸载与替换.zh.md)。
+> 依赖引用的三种形式、可见性规则、函数形态服务等细节见 [定义 Mod 与服务](./02-defining-mods-and-services.zh.md)；动态加载 / 卸载的完整语义见 [动态加载、卸载与替换](./05-dynamic-loading-unloading-and-replacement.zh.md)。
 
 ## 下一步
 
-- 想让服务在加载 / 卸载时执行资源初始化与清理 → [生命周期与事件](./04-生命周期与事件.zh.md)
-- 想在不改目标 Mod 的前提下加日志 / 缓存 → [代理进阶 · wrap](./06-代理进阶.zh.md)
-- 想无窗口期地热替换某个实现 → [代理进阶 · replace](./06-代理进阶.zh.md)
-- 需要注入运行环境或部署参数 → [配置](./07-配置.zh.md)
+- 想让服务在加载 / 卸载时执行资源初始化与清理 → [生命周期与事件](./04-lifecycle-and-events.zh.md)
+- 想在不改目标 Mod 的前提下加日志 / 缓存 → [代理进阶 · wrap](./06-advanced-proxies.zh.md)
+- 想无窗口期地热替换某个实现 → [代理进阶 · replace](./06-advanced-proxies.zh.md)
+- 需要注入运行环境或部署参数 → [配置](./07-configuration.zh.md)

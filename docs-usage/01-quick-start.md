@@ -1,6 +1,6 @@
 # Quick Start
 
-> 中文版本：[快速开始](./01-快速开始.zh.md)
+> 中文版本：[快速开始](./01-quick-start.zh.md)
 
 ## Installation
 
@@ -57,7 +57,7 @@ export const loggerMod: IMod = {
 runSys([loggerMod])
 ```
 
-After running, the console prints `[logger] all mods ready`. Note: **failure is not silent to the host** — if you remove the event listener in Logger, the whole batch produces no feedback regardless of success or failure (see "Observation Prerequisites" in [Starting Up and Observing Success/Failure](./03-启动与感知成败.md)).
+After running, the console prints `[logger] all mods ready`. Note: **failure is not silent to the host** — if you remove the event listener in Logger, the whole batch produces no feedback regardless of success or failure (see "Observation Prerequisites" in [Starting Up and Observing Success/Failure](./03-startup-and-observing-outcomes.md)).
 
 ## Core Concepts at a Glance
 
@@ -138,11 +138,11 @@ await sys.unloadMods([authMod])   // order's token dependency goes Pending (wait
 await sys.loadMods([authModV2])   // the settle scan auto-activates order
 ```
 
-> Details on the three forms of dependency references, visibility rules, function-shaped services, etc. are in [Defining Mods and Services](./02-定义Mod与服务.md); full semantics of dynamic load / unload are in [Dynamic Loading, Unloading, and Replacement](./05-动态加载卸载与替换.md).
+> Details on the three forms of dependency references, visibility rules, function-shaped services, etc. are in [Defining Mods and Services](./02-defining-mods-and-services.md); full semantics of dynamic load / unload are in [Dynamic Loading, Unloading, and Replacement](./05-dynamic-loading-unloading-and-replacement.md).
 
 ## Next Steps
 
-- Want services to initialize and clean up resources on load / unload → [Lifecycle and Events](./04-生命周期与事件.md)
-- Want to add logging / caching without touching the target Mod → [Advanced Proxies · wrap](./06-代理进阶.md)
-- Want windowless hot replacement of an implementation → [Advanced Proxies · replace](./06-代理进阶.md)
-- Need to inject runtime environment or deployment parameters → [Configuration](./07-配置.md)
+- Want services to initialize and clean up resources on load / unload → [Lifecycle and Events](./04-lifecycle-and-events.md)
+- Want to add logging / caching without touching the target Mod → [Advanced Proxies · wrap](./06-advanced-proxies.md)
+- Want windowless hot replacement of an implementation → [Advanced Proxies · replace](./06-advanced-proxies.md)
+- Need to inject runtime environment or deployment parameters → [Configuration](./07-configuration.md)

@@ -1,6 +1,6 @@
 # Starting Up and Observing Success/Failure
 
-> 中文版本：[启动与感知成败](./03-启动与感知成败.zh.md)
+> 中文版本：[启动与感知成败](./03-startup-and-observing-outcomes.zh.md)
 
 ## `runSys`: The Bootstrap Entry Point
 
@@ -10,7 +10,7 @@ runSys(mods: IMod[], opts?: ISysOptions): void
 
 - The framework **automatically preloads the built-in `runtime` Mod** (providing `ISysService` / `IEventService`); callers should not and need not pass it; passing a Mod named `runtime` is an immediate error.
 - **Returns `void`**: success/failure of the batch is not expressed via the return value — it is always observed through **events**.
-- The second parameter `opts` holds optional system-level inputs (`env` / `modArgs`); see [Configuration](./07-配置.md).
+- The second parameter `opts` holds optional system-level inputs (`env` / `modArgs`); see [Configuration](./07-configuration.md).
 
 ### Terminal-State Contract (Mutually Exclusive, Exactly Once)
 
@@ -198,7 +198,7 @@ class BootstrapService {
 - Dynamically unloads a batch of Mods; semantics mirror `loadMods` (fail-fast; resolves when all succeed; otherwise rejects with `SysErrorPayload`, whose `errors` are entries that failed to unload and `aborted` lists mod names skipped as a result).
 - **Unloading `runtime` is an illegal request and is treated as a failure.**
 - Multi-Mod unload processes in the given order; the caller must ensure ordering (recommend unloading dependents first).
-- Unloading is **cascading**: all services directly/indirectly depending on the unloaded Mod go `Pending` — details in [Dynamic Loading, Unloading, and Replacement](./05-动态加载卸载与替换.md).
+- Unloading is **cascading**: all services directly/indirectly depending on the unloaded Mod go `Pending` — details in [Dynamic Loading, Unloading, and Replacement](./05-dynamic-loading-unloading-and-replacement.md).
 
 ### `ILoadModsOptions`
 
@@ -238,5 +238,5 @@ event.on("sys:error", async ({ errors, aborted }) => {
 
 ## Next Steps
 
-- Want resource init/cleanup on load/unload → [Lifecycle and Events](./04-生命周期与事件.md)
-- Understanding Pending, cascading offline, and replacement → [Dynamic Loading, Unloading, and Replacement](./05-动态加载卸载与替换.md)
+- Want resource init/cleanup on load/unload → [Lifecycle and Events](./04-lifecycle-and-events.md)
+- Understanding Pending, cascading offline, and replacement → [Dynamic Loading, Unloading, and Replacement](./05-dynamic-loading-unloading-and-replacement.md)

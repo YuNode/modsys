@@ -1,6 +1,6 @@
 # Best Practices and FAQ
 
-> 中文版本：[最佳实践与 FAQ](./08-最佳实践与FAQ.zh.md)
+> 中文版本：[最佳实践与 FAQ](./08-best-practices-and-faq.zh.md)
 
 ## Code Style Checklist
 
@@ -44,7 +44,7 @@ class Good {
 
 ### 2. No observation Mod, so success/failure is silent
 
-`runSys` returns `void` and doesn't throw to the caller. Either some loaded Mod injects `IEventService` to listen for `sys:ready` / `sys:error` (service constructor / factory, or `IMod.lifecycle` factory), or batch-wide success/failure is completely invisible to the host. Also, the observation Mod must come **before** any Mod that might fail (fail-fast stops it first). See the standard observation Mod in [Starting Up and Observing Success/Failure](./03-启动与感知成败.md).
+`runSys` returns `void` and doesn't throw to the caller. Either some loaded Mod injects `IEventService` to listen for `sys:ready` / `sys:error` (service constructor / factory, or `IMod.lifecycle` factory), or batch-wide success/failure is completely invisible to the host. Also, the observation Mod must come **before** any Mod that might fail (fail-fast stops it first). See the standard observation Mod in [Starting Up and Observing Success/Failure](./03-startup-and-observing-outcomes.md).
 
 ### 3. Calling stale references to Pending services
 
@@ -97,7 +97,7 @@ A: Yes. `IService = object`; a function shape is produced by having the factory 
 A: No. They're injected independently and never merged; composition priority is left to the consumer (recommended: encapsulate a ConfigService inside the Mod — args are explicit intent and win, env is environmental fact and serves as fallback). For `env`, probed-environment keys override host defaults (deployment authority).
 
 **Q: How do I write custom events?**
-A: Extend `ModEventMap` via declaration merging (see [Lifecycle and Events](./04-生命周期与事件.md)); don't widen to `string` / `any` at call sites.
+A: Extend `ModEventMap` via declaration merging (see [Lifecycle and Events](./04-lifecycle-and-events.md)); don't widen to `string` / `any` at call sites.
 
 **Q: Where else can I look besides this document?**
 A: Mechanisms and design trade-offs are in the [design documentation](../docs-design/readme.md) (Chinese); the package's type definitions (`packages/modsys/src/types.ts`) are the single source of truth for the contract — hover in your IDE to see full doc comments.

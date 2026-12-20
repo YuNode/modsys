@@ -56,15 +56,15 @@ export const loggerMod: IMod = {
 runSys([loggerMod])
 ```
 
-注意：入口层不持有事件总线，整批成败通过 `sys:ready` / `sys:error` 事件获知，需要至少一个已加载 Mod 注入 `IEventService` 监听（建议做一个排在最前的观测 Mod）。完整示例见[快速开始](./docs-usage/01-快速开始.zh.md)。
+注意：入口层不持有事件总线，整批成败通过 `sys:ready` / `sys:error` 事件获知，需要至少一个已加载 Mod 注入 `IEventService` 监听（建议做一个排在最前的观测 Mod）。完整示例见[快速开始](./docs-usage/01-quick-start.zh.md)。
 
 ## 文档
 
 **使用文档**（面向使用者，按顺序阅读）：
 
 - [使用文档总览](./docs-usage/README.zh.md)
-- [01 快速开始](./docs-usage/01-快速开始.zh.md) · [02 定义 Mod 与服务](./docs-usage/02-定义Mod与服务.zh.md) · [03 启动与感知成败](./docs-usage/03-启动与感知成败.zh.md) · [04 生命周期与事件](./docs-usage/04-生命周期与事件.zh.md)
-- [05 动态加载、卸载与替换](./docs-usage/05-动态加载卸载与替换.zh.md) · [06 代理进阶](./docs-usage/06-代理进阶.zh.md) · [07 配置](./docs-usage/07-配置.zh.md) · [08 最佳实践与 FAQ](./docs-usage/08-最佳实践与FAQ.zh.md)
+- [01 快速开始](./docs-usage/01-quick-start.zh.md) · [02 定义 Mod 与服务](./docs-usage/02-defining-mods-and-services.zh.md) · [03 启动与感知成败](./docs-usage/03-startup-and-observing-outcomes.zh.md) · [04 生命周期与事件](./docs-usage/04-lifecycle-and-events.zh.md)
+- [05 动态加载、卸载与替换](./docs-usage/05-dynamic-loading-unloading-and-replacement.zh.md) · [06 代理进阶](./docs-usage/06-advanced-proxies.zh.md) · [07 配置](./docs-usage/07-configuration.zh.md) · [08 最佳实践与 FAQ](./docs-usage/08-best-practices-and-faq.zh.md)
 
 **设计文档**（机制原理与取舍）：
 

@@ -1,6 +1,6 @@
 # Configuration: env and args
 
-> 中文版本：[配置：env 与 args](./07-配置.zh.md)
+> 中文版本：[配置：env 与 args](./07-configuration.zh.md)
 
 Besides services, the host can provide two kinds of **runtime context values** at the loading entry. Neither is a **service**: no instance registration, no events, no interception, no participation in Mod status aggregation, and no independent lifecycle. `IMod` stays pure — configuration doesn't enter `IMod` and is passed entirely through the loading entry.
 

@@ -1,6 +1,6 @@
 # 生命周期与事件
 
-> English version: [Lifecycle and Events](./04-生命周期与事件.md)
+> English version: [Lifecycle and Events](./04-lifecycle-and-events.md)
 
 modsys 提供两套「时机」能力：
 
@@ -194,5 +194,5 @@ event.on("order:created", ({ orderId, amount }) => { /* 类型自动推断 */ })
 
 ## 下一步
 
-- 动态加载、卸载、替换 → [动态加载、卸载与替换](./05-动态加载卸载与替换.zh.md)
-- 不改目标 Mod 源码的扩展手段 → [代理进阶](./06-代理进阶.zh.md)
+- 动态加载、卸载、替换 → [动态加载、卸载与替换](./05-dynamic-loading-unloading-and-replacement.zh.md)
+- 不改目标 Mod 源码的扩展手段 → [代理进阶](./06-advanced-proxies.zh.md)

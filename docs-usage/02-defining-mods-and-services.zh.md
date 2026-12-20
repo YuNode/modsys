@@ -1,6 +1,6 @@
 # 定义 Mod 与服务
 
-> English version: [Defining Mods and Services](./02-定义Mod与服务.md)
+> English version: [Defining Mods and Services](./02-defining-mods-and-services.md)
 
 ## `IMod`：Mod 定义
 
@@ -82,7 +82,7 @@ const greetServiceDef: IServiceDef<GreetFn, { logger: ILoggerService }> = {
 | 跨 Mod 引用 | `"mod:runtime.eventService"` | `eventService` | 取目标 Mod 的服务；受可见性约束；目标未加载则本 Mod 转 Pending |
 | 跨 Mod 引用（带别名） | `"token=mod:auth.token"` | `token` | 别名即 options 键名 |
 | 接口引用 | `"t=interface:ITokenService"` | `t` | **必须带别名**；从接口注册表查找存活实现；无提供者则 Pending |
-| 系统命名空间 | `"env=sys:env"` / `"cfg=sys:args"` | `env` / `cfg` | 注入运行时上下文值而非服务，永不缺失；详见[配置](./07-配置.zh.md) |
+| 系统命名空间 | `"env=sys:env"` / `"cfg=sys:args"` | `env` / `cfg` | 注入运行时上下文值而非服务，永不缺失；详见[配置](./07-configuration.zh.md) |
 
 规则要点：
 
@@ -181,5 +181,5 @@ runSys([{
 
 ## 下一步
 
-- 启动批次、感知成败 → [启动与感知成败](./03-启动与感知成败.zh.md)
-- 服务需要初始化和清理时机 → [生命周期与事件](./04-生命周期与事件.zh.md)
+- 启动批次、感知成败 → [启动与感知成败](./03-startup-and-observing-outcomes.zh.md)
+- 服务需要初始化和清理时机 → [生命周期与事件](./04-lifecycle-and-events.zh.md)

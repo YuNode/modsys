@@ -10,14 +10,14 @@ This directory is for users and covers "how to use it"; mechanisms and design tr
 
 | # | Document | Contents |
 | --- | --- | --- |
-| 1 | [Quick Start](./01-快速开始.md) | installation, minimal runnable example, core concepts at a glance |
-| 2 | [Defining Mods and Services](./02-定义Mod与服务.md) | `IMod` / `IServiceDef`, the three dependency reference forms, visibility, function-shaped services, naming and file organization |
-| 3 | [Starting Up and Observing Success/Failure](./03-启动与感知成败.md) | `runSys`, the terminal-state event contract, observation Mods, `loadMods` / `unloadMods` |
-| 4 | [Lifecycle and Events](./04-生命周期与事件.md) | `lifecycle` hooks, lifecycle observation, `IEventService` and the event contract table, custom events |
-| 5 | [Dynamic Loading, Unloading, and Replacement](./05-动态加载卸载与替换.md) | `Pending` semantics, cascading offline, state machine, explicit unload-then-load replacement |
-| 6 | [Advanced Proxies](./06-代理进阶.md) | the `proxies` family: `wrap` (method-level aspect) and `replace` (resolution-layer replacement) |
-| 7 | [Configuration](./07-配置.md) | injecting the `env` / `args` objects and the recommended ConfigService pattern |
-| 8 | [Best Practices and FAQ](./08-最佳实践与FAQ.md) | code style, common pitfalls, FAQ |
+| 1 | [Quick Start](./01-quick-start.md) | installation, minimal runnable example, core concepts at a glance |
+| 2 | [Defining Mods and Services](./02-defining-mods-and-services.md) | `IMod` / `IServiceDef`, the three dependency reference forms, visibility, function-shaped services, naming and file organization |
+| 3 | [Starting Up and Observing Success/Failure](./03-startup-and-observing-outcomes.md) | `runSys`, the terminal-state event contract, observation Mods, `loadMods` / `unloadMods` |
+| 4 | [Lifecycle and Events](./04-lifecycle-and-events.md) | `lifecycle` hooks, lifecycle observation, `IEventService` and the event contract table, custom events |
+| 5 | [Dynamic Loading, Unloading, and Replacement](./05-dynamic-loading-unloading-and-replacement.md) | `Pending` semantics, cascading offline, state machine, explicit unload-then-load replacement |
+| 6 | [Advanced Proxies](./06-advanced-proxies.md) | the `proxies` family: `wrap` (method-level aspect) and `replace` (resolution-layer replacement) |
+| 7 | [Configuration](./07-configuration.md) | injecting the `env` / `args` objects and the recommended ConfigService pattern |
+| 8 | [Best Practices and FAQ](./08-best-practices-and-faq.md) | code style, common pitfalls, FAQ |
 
 **Suggested path**: read 1 through 3 in order to get productive in everyday development; consult 4–7 as needed; skim 8 before writing real code.
 
@@ -60,6 +60,6 @@ Three core mental models:
 
 ## Requirements
 
-- Node.js >= 26 (runtime detection also adapts to Deno / Bun; see [Configuration](./07-配置.md))
+- Node.js >= 26 (runtime detection also adapts to Deno / Bun; see [Configuration](./07-configuration.md))
 - TypeScript >= 5.6 (only when types are needed on the host side)
 - ESM (`"type": "module"`)

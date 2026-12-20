@@ -1,6 +1,6 @@
 # 代理进阶：wrap 与 replace
 
-> English version: [Advanced Proxies: wrap and replace](./06-代理进阶.md)
+> English version: [Advanced Proxies: wrap and replace](./06-advanced-proxies.md)
 
 `IMod.proxies` 提供两种**不改目标 Mod 源码**的扩展手段，声明在切面 Mod 上，启用 / 停用就是 `loadMods([aspect])` / `unloadMods([aspect])`。
 
@@ -183,7 +183,7 @@ await sys.unloadMods([echoReplaceAspect])
 | 加日志 / 缓存 / 事务 / 校验，不改目标实现 | **wrap** |
 | 需要短路或改写某几个方法的入参 / 返回值 | **wrap** |
 | 原位换掉整个实现，无 Pending 窗口 | **replace** |
-| 想要完整生命周期事件 + 依赖方 Pending 窗口的替换 | 显式「先卸后载」（见[动态加载、卸载与替换](./05-动态加载卸载与替换.zh.md)） |
+| 想要完整生命周期事件 + 依赖方 Pending 窗口的替换 | 显式「先卸后载」（见[动态加载、卸载与替换](./05-dynamic-loading-unloading-and-replacement.zh.md)） |
 | 只是服务级定义替换 | 复制 `IMod` 定义、换 `serviceImpl`，先卸后载即可（不需要 proxies） |
 
 ## 已知限制

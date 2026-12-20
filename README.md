@@ -56,15 +56,15 @@ export const loggerMod: IMod = {
 runSys([loggerMod])
 ```
 
-Note: the entry layer doesn't hold the event bus. Batch-wide success/failure is learned through the `sys:ready` / `sys:error` events, which requires at least one already-loaded Mod to inject `IEventService` and listen (a dedicated observation Mod placed first is recommended). A complete example is in [Quick Start](./docs-usage/01-快速开始.md).
+Note: the entry layer doesn't hold the event bus. Batch-wide success/failure is learned through the `sys:ready` / `sys:error` events, which requires at least one already-loaded Mod to inject `IEventService` and listen (a dedicated observation Mod placed first is recommended). A complete example is in [Quick Start](./docs-usage/01-quick-start.md).
 
 ## Documentation
 
 **Usage documentation** (for users, read in order):
 
 - [Usage Docs Overview](./docs-usage/README.md)
-- [01 Quick Start](./docs-usage/01-快速开始.md) · [02 Defining Mods and Services](./docs-usage/02-定义Mod与服务.md) · [03 Starting Up and Observing Success/Failure](./docs-usage/03-启动与感知成败.md) · [04 Lifecycle and Events](./docs-usage/04-生命周期与事件.md)
-- [05 Dynamic Loading, Unloading, and Replacement](./docs-usage/05-动态加载卸载与替换.md) · [06 Advanced Proxies](./docs-usage/06-代理进阶.md) · [07 Configuration](./docs-usage/07-配置.md) · [08 Best Practices and FAQ](./docs-usage/08-最佳实践与FAQ.md)
+- [01 Quick Start](./docs-usage/01-quick-start.md) · [02 Defining Mods and Services](./docs-usage/02-defining-mods-and-services.md) · [03 Starting Up and Observing Success/Failure](./docs-usage/03-startup-and-observing-outcomes.md) · [04 Lifecycle and Events](./docs-usage/04-lifecycle-and-events.md)
+- [05 Dynamic Loading, Unloading, and Replacement](./docs-usage/05-dynamic-loading-unloading-and-replacement.md) · [06 Advanced Proxies](./docs-usage/06-advanced-proxies.md) · [07 Configuration](./docs-usage/07-configuration.md) · [08 Best Practices and FAQ](./docs-usage/08-best-practices-and-faq.md)
 
 **Design documentation** (mechanisms and trade-offs, in Chinese):
 

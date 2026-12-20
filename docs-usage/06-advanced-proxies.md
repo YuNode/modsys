@@ -1,6 +1,6 @@
 # Advanced Proxies: wrap and replace
 
-> 中文版本：[代理进阶：wrap 与 replace](./06-代理进阶.zh.md)
+> 中文版本：[代理进阶：wrap 与 replace](./06-advanced-proxies.zh.md)
 
 `IMod.proxies` offers two extension techniques that **don't modify the target Mod's source**; they're declared on an aspect Mod, and enabling/disabling is just `loadMods([aspect])` / `unloadMods([aspect])`.
 
@@ -183,7 +183,7 @@ Per-call interception processes don't enter the event bus; to observe inside an 
 | Add logging / caching / transactions / validation without changing the target implementation | **wrap** |
 | Need short-circuiting or rewriting args/returns of a few methods | **wrap** |
 | Swap the entire implementation in place, no Pending window | **replace** |
-| Want a replacement with full lifecycle events + a dependent Pending window | explicit "unload first, then load" (see [Dynamic Loading, Unloading, and Replacement](./05-动态加载卸载与替换.md)) |
+| Want a replacement with full lifecycle events + a dependent Pending window | explicit "unload first, then load" (see [Dynamic Loading, Unloading, and Replacement](./05-dynamic-loading-unloading-and-replacement.md)) |
 | Just a service-level definition swap | copy the `IMod` definition, swap `serviceImpl`, unload first then load (no proxies needed) |
 
 ## Known Limitations

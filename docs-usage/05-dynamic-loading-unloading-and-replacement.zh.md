@@ -1,6 +1,6 @@
 # 动态加载、卸载与替换
 
-> English version: [Dynamic Loading, Unloading, and Replacement](./05-动态加载卸载与替换.md)
+> English version: [Dynamic Loading, Unloading, and Replacement](./05-dynamic-loading-unloading-and-replacement.md)
 
 ## 状态机
 
@@ -84,7 +84,7 @@ await sys.loadMods([orderModV2])   // 依赖方经 settle 自动激活
 - 反向顺序（先载后卸）会触发**接口冲突抛错**，属预期行为——接口标签在当前存活实例范围内唯一；
 - 推荐可替换 Mod 导出定义常量或工厂函数 `createXxxMod(): IMod`，便于重组。
 
-> 如需**原位换实现**（无 Pending 窗口、已注入引用即时生效），用 `proxies` 的 `replace` 模式，见[代理进阶](./06-代理进阶.zh.md)。
+> 如需**原位换实现**（无 Pending 窗口、已注入引用即时生效），用 `proxies` 的 `replace` 模式，见[代理进阶](./06-advanced-proxies.zh.md)。
 
 ## 串行执行与并发调用
 
@@ -105,5 +105,5 @@ await sys.loadMods([orderModV2])   // 依赖方经 settle 自动激活
 
 ## 下一步
 
-- 不改目标 Mod 源码的扩展手段 → [代理进阶](./06-代理进阶.zh.md)
-- 写真实代码前的检查清单 → [最佳实践与 FAQ](./08-最佳实践与FAQ.zh.md)
+- 不改目标 Mod 源码的扩展手段 → [代理进阶](./06-advanced-proxies.zh.md)
+- 写真实代码前的检查清单 → [最佳实践与 FAQ](./08-best-practices-and-faq.zh.md)

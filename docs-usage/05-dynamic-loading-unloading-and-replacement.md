@@ -1,6 +1,6 @@
 # Dynamic Loading, Unloading, and Replacement
 
-> 中文版本：[动态加载、卸载与替换](./05-动态加载卸载与替换.zh.md)
+> 中文版本：[动态加载、卸载与替换](./05-dynamic-loading-unloading-and-replacement.zh.md)
 
 ## State Machine
 
@@ -84,7 +84,7 @@ Characteristics and costs:
 - The reverse order (load first, unload later) triggers an **interface conflict error** — expected behavior, since interface tags are unique among currently live instances;
 - For replaceable Mods, export a definition constant or a factory `createXxxMod(): IMod` for easy recomposition.
 
-> If you need **in-place implementation swap** (no Pending window, already-injected references take effect immediately), use the `replace` mode of `proxies` — see [Advanced Proxies](./06-代理进阶.md).
+> If you need **in-place implementation swap** (no Pending window, already-injected references take effect immediately), use the `replace` mode of `proxies` — see [Advanced Proxies](./06-advanced-proxies.md).
 
 ## Serial Execution and Concurrent Calls
 
@@ -105,5 +105,5 @@ Failures in the dependency-resolution phase (visibility / interface conflict / c
 
 ## Next Steps
 
-- Extension techniques without touching the target Mod's source → [Advanced Proxies](./06-代理进阶.md)
-- Checklist before writing real code → [Best Practices and FAQ](./08-最佳实践与FAQ.md)
+- Extension techniques without touching the target Mod's source → [Advanced Proxies](./06-advanced-proxies.md)
+- Checklist before writing real code → [Best Practices and FAQ](./08-best-practices-and-faq.md)
