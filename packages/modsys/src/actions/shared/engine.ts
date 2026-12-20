@@ -26,9 +26,14 @@ import { ModStatus as MS } from '../../types.js'
 import { Registry, bindingKeyOf, serviceKey } from '../../runtime-support/di/registry.js'
 import { parseDependency, type ParsedDependency } from '../../runtime-support/di/dependency.js'
 import { buildOptions, instantiateService } from '../../runtime-support/di/instantiator.js'
+import { createServiceResolver } from '../../runtime-support/di/resolver.js'
 import { dependentsClosure, topoSortLocal, type GraphServiceNode } from '../../runtime-support/graph/dep-graph.js'
 import { parseProxyTarget } from '../../runtime-support/aop/service-proxy.js'
 import type { NormalizedProxyDef } from '../../runtime-support/aop/proxy.js'
+import {
+  LifecycleObserveRegistry,
+  setLifecycleOwner,
+} from '../../runtime-support/lifecycle-observe/index.js'
 import { SysStateStore, proxyKeyOf, type ModRecord } from '../../sys-state/store.js'
 import { dispatchLifecycle, dispatchLifecycleSwallow } from './lifecycle.js'
 import { now } from '../../utils/clock.js'
@@ -40,11 +45,16 @@ export interface SharedContext {
   registry: Registry
   store: SysStateStore
   /**
- * 用例层共用的串行队列：loadMods / unloadMods 必须互斥且完全串行
- * （《使用细节设计》「串行执行与并发调用」）。
+   * 用例层共用的串行队列：loadMods / unloadMods 必须互斥且完全串行
+   * （《使用细节设计》「串行执行与并发调用」）。
    * 未显式提供时各用例退化为独立队列（仅推荐在隔离测试中使用）。
    */
   queue?: SerialQueue
+  /**
+   * 生命周期观察注册表（ISysService.registerLifecycleObserveDef 的落地处）。
+   * 可选以兼容最小装配；提供时引擎在注册方卸载 / 失败收尾时自动注销其观察。
+   */
+  lifecycleObserve?: LifecycleObserveRegistry
 }
 
 export interface BatchResult {
@@ -74,10 +84,14 @@ export function isInsideInstantiation(): boolean {
 
 function enterInstantiation(modName: string): void {
   instantiatingMod = modName
+  // 实例化窗口同时是「生命周期观察注册归属」窗口（service / lifecycle.service /
+  // wrap handler 工厂内注册 → 归属该 Mod，随其卸载 / 失败收尾自动注销）
+  setLifecycleOwner(modName)
 }
 
 function leaveInstantiation(): void {
   instantiatingMod = null
+  setLifecycleOwner(null)
 }
 
 function isThenable<T>(v: T | Promise<T>): v is Promise<T> {
@@ -180,7 +194,7 @@ export class SharedEngine {
       await this.createLifecycle(def, name)
 
       // ④ onModLoading（抛错 = 该 Mod 失败）
-      await dispatchLifecycle(this.lifecycleOf(name), { event: 'mod:loading', mod: def })
+      await this.dispatchLifecycleFor(name, { event: 'mod:loading', mod: def })
 
       // ⑤ 逐服务实例化并即时登记（按拓扑序）
       const instanced: Record<string, IInstanceService> = {}
@@ -202,7 +216,7 @@ export class SharedEngine {
       }
 
       // ⑧ onModLoaded（抛错 = 该 Mod 失败）
-      await dispatchLifecycle(this.lifecycleOf(name), {
+      await this.dispatchLifecycleFor(name, {
         event: 'mod:loaded',
         mod: def,
         instancedServices: instanced,
@@ -239,9 +253,11 @@ export class SharedEngine {
       if (!hasError) this.ctx.store.markModError(name, error)
     }
     // 生命周期实例独立于 serviceDefs，回滚不影响其存活 → onModError 稳定可调用（吞错）
-    await dispatchLifecycleSwallow(this.lifecycleOf(name), { event: 'mod:error', mod: def, error })
+    await this.dispatchLifecycleFor(name, { event: 'mod:error', mod: def, error }, true)
     this.ctx.store.clearLifecycleInstance(name)
     await this.emit('mod:error', { modName: name, mod: def, error, timestamp: now() })
+    // 注册方失败收尾：其生命周期观察一并注销
+    this.unregisterObserves(name)
   }
 
   /* ============================== 卸载 ============================== */
@@ -338,7 +354,7 @@ export class SharedEngine {
     }
 
     // ④ onModUnloading（抛错 → 失败路径）
-    await dispatchLifecycle(this.lifecycleOf(name), { event: 'mod:unloading', mod: def })
+    await this.dispatchLifecycleFor(name, { event: 'mod:unloading', mod: def })
 
     // ⑤ 逆序销毁实例（各广播一次 service:unloaded）
     for (const tag of [...aliveTags].reverse()) {
@@ -350,7 +366,7 @@ export class SharedEngine {
     for (const [tag, svc] of instanceSnapshot) {
       instanced[tag] = { serviceTag: tag, service: svc }
     }
-    await dispatchLifecycle(this.lifecycleOf(name), {
+    await this.dispatchLifecycleFor(name, {
       event: 'mod:unloaded',
       mod: def,
       instancedServices: instanced,
@@ -359,6 +375,8 @@ export class SharedEngine {
     // ⑦ 服务全 Unloaded → 聚合 Unloaded，彻底移除记录
     this.ctx.store.unregisterMod(name)
     await this.emit('mod:unloaded', { modName: name, timestamp: now() })
+    // 注册方已成功卸载：其生命周期观察一并注销（晚于 mod:unloaded，保证观察者收到收尾时机）
+    this.unregisterObserves(name)
   }
 
   /** 卸载失败回滚：恢复被卸 Mod（unloading 且有实例）+ 经激活路径恢复依赖者；无法恢复则转 Error */
@@ -383,12 +401,14 @@ export class SharedEngine {
     }
     // 依赖者恢复：仍 Pending 且依赖重新满足者自动激活
     const act = await this.activatePendingMods()
-    await dispatchLifecycleSwallow(this.lifecycleOf(name), { event: 'mod:error', mod: def, error })
+    await this.dispatchLifecycleFor(name, { event: 'mod:error', mod: def, error }, true)
     this.ctx.store.clearLifecycleInstance(name)
     if (!recoverable || (rec && [...rec.services.values()].some((s) => s.state === MS.Error))) {
       this.ctx.store.markModError(name, error)
     }
     await this.emit('mod:error', { modName: name, mod: def, error, timestamp: now() })
+    // 注册方失败收尾：其生命周期观察一并注销
+    this.unregisterObserves(name)
     return act.autoErrors
   }
 
@@ -465,6 +485,8 @@ export class SharedEngine {
         const def = modRec?.def ?? ({ name: rec.modName, serviceDefs: [] } as IMod)
         this.ctx.store.markModError(rec.modName, e)
         await this.emit('mod:error', { modName: rec.modName, mod: def, error: e, timestamp: now() })
+        // settle 阶段失败的声明方：其生命周期观察一并注销
+        this.unregisterObserves(rec.modName)
         failures.push(makeErrorEntry(rec.modName, def, e))
       }
     }
@@ -510,7 +532,13 @@ export class SharedEngine {
 
     syncEmit('mod:loading', { modName: name, mod: def, timestamp: now() })
     const lcInst = this.createLifecycleSync(def, name)
-    syncDispatch(lcInst, 'onModLoading', { event: 'mod:loading', mod: def })
+    // runtime 前置阶段同样开启注册归属窗口（保持语义一致；builtin runtime 不会注册观察）
+    setLifecycleOwner(name)
+    try {
+      syncDispatch(lcInst, 'onModLoading', { event: 'mod:loading', mod: def })
+    } finally {
+      setLifecycleOwner(null)
+    }
 
     const instanced: Record<string, IInstanceService> = {}
     for (const step of plan) {
@@ -553,7 +581,12 @@ export class SharedEngine {
       })
     }
 
-    syncDispatch(lcInst, 'onModLoaded', { event: 'mod:loaded', mod: def, instancedServices: instanced })
+    setLifecycleOwner(name)
+    try {
+      syncDispatch(lcInst, 'onModLoaded', { event: 'mod:loaded', mod: def, instancedServices: instanced })
+    } finally {
+      setLifecycleOwner(null)
+    }
 
     // runtime 不得声明 proxies；如声明了，前置阶段直接报错
     if ((def.proxies?.length ?? 0) > 0) {
@@ -887,6 +920,33 @@ export class SharedEngine {
     return this.ctx.store.getLifecycleInstance(name)
   }
 
+  /**
+   * 分发生命周期事件并开启「注册归属」窗口：窗口内调用 registerLifecycleObserveDef 时
+   * 注册记录归属该 Mod，随其卸载 / 失败收尾自动注销（见 lifecycle-observe.owner）。
+   * swallow=true 仅用于 onModError（其抛错不改变已判定的成败）。
+   */
+  private dispatchLifecycleFor(name: string, evt: IModLifecycleEvent, swallow = false): Promise<void> {
+    const inst = this.lifecycleOf(name)
+    // 无生命周期服务实例：没有钩子会执行用户代码，归属窗口无意义——保持原有单跳 await，
+    // 不增加微任务轮次（时序敏感路径依赖固定轮次预算）
+    if (!inst) return swallow ? dispatchLifecycleSwallow(inst, evt) : dispatchLifecycle(inst, evt)
+    setLifecycleOwner(name)
+    const run = swallow ? dispatchLifecycleSwallow(inst, evt) : dispatchLifecycle(inst, evt)
+    // 成败两条路径都退出归属窗口
+    return run.then(
+      () => setLifecycleOwner(null),
+      (e) => {
+        setLifecycleOwner(null)
+        throw e
+      },
+    )
+  }
+
+  /** 注销某注册方的全部生命周期观察（卸载 / 失败收尾） */
+  private unregisterObserves(name: string): void {
+    this.ctx.lifecycleObserve?.unregisterByOwner(name)
+  }
+
   private async instantiateStep(modName: string, step: PlannedStep): Promise<IService> {
     const options = buildOptions(step.sd.dependencies, this.makeResolver(modName))
     enterInstantiation(modName)
@@ -967,45 +1027,7 @@ export class SharedEngine {
    * - sys:env / sys:args → 容器组装的只读上下文对象（非服务，永不失败）。
    */
   private makeResolver(modName: string) {
-    return (parsed: ParsedDependency): unknown => {
-      if (parsed.kind === 'sys') {
-        return parsed.sysTarget === 'env'
-          ? this.ctx.store.currentEnv()
-          : this.ctx.store.getModArgs(modName)
-      }
-      if (parsed.kind === 'interface') {
-        const owner = this.ctx.registry.findInterfaceOwner(parsed.interfaceTag!)
-        if (!owner) {
-          throw new Error(
-            `[modsys] mod "${modName}" depends on interface "${parsed.interfaceTag}" which has no live provider`,
-          )
-        }
-        return owner.proxy
-      }
-      if (parsed.kind === 'mod') {
-        const rec = this.ctx.store.getMod(parsed.modName!)
-        const targetSd = rec?.def.serviceDefs.find((d) => d.serviceTag === parsed.serviceTag)
-        if (targetSd?.serviceScope === 'private' && !targetSd.serviceInterfaceTag) {
-          throw new Error(
-            `[modsys] mod "${modName}" cannot reference private service "mod:${parsed.modName}.${parsed.serviceTag}"`,
-          )
-        }
-        const entry = this.ctx.registry.getInstance(serviceKey(parsed.modName!, parsed.serviceTag!))
-        if (!entry) {
-          throw new Error(
-            `[modsys] mod "${modName}" depends on "mod:${parsed.modName}.${parsed.serviceTag}" which is not loaded`,
-          )
-        }
-        return entry.proxy
-      }
-      const entry = this.ctx.registry.getInstance(serviceKey(modName, parsed.serviceTag!))
-      if (!entry) {
-        throw new Error(
-          `[modsys] mod "${modName}" depends on local service "${parsed.serviceTag}" which is not loaded`,
-        )
-      }
-      return entry.proxy
-    }
+    return createServiceResolver({ registry: this.ctx.registry, store: this.ctx.store }, modName)
   }
 
   /* ============================== 内部：工具 ============================== */

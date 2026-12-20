@@ -13,6 +13,7 @@
 - 导出实例 `runSys` 与终态事件契约
 - 导出类型：`IMod`（含 `proxies`）/ `IServiceDef` / `ModStatus` / `IProxyDef` / `ProxyMode` / `IEventService` / `ModEventMap` 等
 - 基本使用：服务定义、依赖注入的三种引用形式、函数形态服务、失败感知
+- 可选实践：生命周期观察（`registerLifecycleObserveDef`，非自身 Mod 旁路观察其他 Mod）
 - 推荐代码风格、命名约定与文件组织
 - 内置 `runtime` Mod：`ISysService` / `IEventService`
 - 可选扩展用法：`proxies` 家族——`wrap`（方法级切面）与 `replace`（实现级原位替换），详见下文 3 / 4
@@ -23,6 +24,7 @@
 
 - DI 机制：依赖解析规则、可见性、接口标签生命周期、循环依赖与终态差异
 - 加载时序契约：入口判定、成功路径时序、部分成功回滚、失败归属、生命周期服务时序
+- 生命周期观察（可选扩展）：注册归属窗口、自动注销、失败隔离、不补发与只读语义
 - 卸载时序与替换：级联 Pending、状态机、卸载时序、串行执行、显式「先卸后载」替换与 `replace` 代理（原位替换）语义
 
 ### 3. [service代理设计（wrap 模式）](./service代理设计（wrap 模式）.md)

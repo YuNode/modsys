@@ -12,6 +12,7 @@ import {
   type UnloadModsUseCase,
 } from '../../src/actions/unload-mods/index.js'
 import { assembleRuntimeMod } from '../../src/builtin-mods/runtime/index.js'
+import { LifecycleObserveRegistry } from '../../src/runtime-support/lifecycle-observe/index.js'
 import { createQueue } from '../../src/utils/queue.js'
 import type { IMod, ISysService } from '../../src/types.js'
 
@@ -26,6 +27,8 @@ export interface Harness {
   runtimeMod: IMod
   /** runtime 提供的 ISysService 代理（用于验证服务契约层） */
   sysService: ISysService
+  /** 生命周期观察注册表（断言注册数 / 注销） */
+  observe: LifecycleObserveRegistry
 }
 
 export function createHarness(): Harness {
@@ -33,12 +36,13 @@ export function createHarness(): Harness {
   const registry = new Registry()
   const store = new SysStateStore()
   // 与 runSys 一致：两个用例共用一条串行链
-  const ctx: SharedContext = { bus, registry, store, queue: createQueue() }
+  const observe = new LifecycleObserveRegistry({ bus, registry, store })
+  const ctx: SharedContext = { bus, registry, store, queue: createQueue(), lifecycleObserve: observe }
 
   const loadMods = createLoadModsUseCase(ctx)
   const unloadMods = createUnloadModsUseCase(ctx)
 
-  const runtimeMod = assembleRuntimeMod({ bus, loadMods, unloadMods })
+  const runtimeMod = assembleRuntimeMod({ bus, loadMods, unloadMods, observe })
   // 与 runSys 相同：runtime 必须同步前置加载成功，否则测试无意义
   new SharedEngine(ctx).preloadRuntimeSync(runtimeMod)
 
@@ -55,5 +59,6 @@ export function createHarness(): Harness {
     unloadMods,
     runtimeMod,
     sysService: sysEntry.proxy as unknown as ISysService,
+    observe,
   }
 }

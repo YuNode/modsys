@@ -133,6 +133,40 @@ export interface ILifecycleDef<Opts = any> {
   service: IModLifecycleFactory<Opts>
 }
 
+/** 生命周期观察目标事件（与 `IModLifecycleEventMap` 一一对应；不含 `mod:pending`） */
+export type LifecycleEventType =
+  | 'mod:loading'
+  | 'mod:loaded'
+  | 'mod:error'
+  | 'mod:unloading'
+  | 'mod:unloaded'
+
+/**
+ * 生命周期观察定义（经 `ISysService.registerLifecycleObserveDef` 注册）。
+ *
+ * 只读旁路：观察**其他 Mod**（也可以是尚未上线的 Mod）的生命周期时机，不介入、不改写、
+ * 不影响目标成败。语义要点：
+ * - **注册后生效**：仅收到注册之后发生的时机；不补发历史（目标此前已 loaded 不再补 `mod:loaded`）；
+ *   目标此后每次重新加载都会再次触发；
+ * - **失败隔离**：handler / handler 工厂抛错一律记录后忽略，既不归属目标 Mod，也不影响注册方成败；
+ * - **evt 只读**：payload 以浅拷贝传入，不得改写、不得短路；
+ * - **自动注销**：在注册方 Mod 的工厂 / 生命周期方法内调用时归属该 Mod，随其卸载 / Error 收尾自动注销；
+ *   窗口外调用不归属，需自行使用返回的注销函数。
+ */
+export interface ILifecycleObserveDef<Opts = any> {
+  /** 目标 Mod；精确 `mod:<name>`（当前不支持通配），注册期校验 */
+  target: string
+  /** 关心的事件子集（`LifecycleEventType`） */
+  events: LifecycleEventType[]
+  /** handler 自身的依赖（组装 options 注入工厂，语义同 `IServiceDef.dependencies`） */
+  dependencies?: DependencyDesc[]
+  /**
+   * 处理函数工厂：返回真正处理事件的函数。options 由容器按 `dependencies` 组装（允许异步准备）；
+   * 运行期抛错被容器记录后忽略。
+   */
+  handler: (options: Opts) => (evt: IModLifecycleEvent) => void | Promise<void>
+}
+
 /**
  * 单次拦截调用的上下文。target 为物理实例，禁止缓存（目标可能被替换）。
  */
@@ -295,6 +329,18 @@ export interface ISysService {
    * 多 Mod 卸载按传入顺序处理，调用方需自行保证顺序（建议先卸依赖方）。
    */
   unloadMods(mods: IMod[]): Promise<void>
+  /**
+   * 注册生命周期观察（只读旁路）：观察目标 Mod 的若干生命周期时机，见 `ILifecycleObserveDef`。
+   * 返回注销函数。
+   *
+   * 归属与自动注销：在调用方 Mod 的 service 工厂 / lifecycle.service 工厂 / 生命周期方法 /
+   * wrap handler 工厂执行期间调用时，注册记录归属该 Mod，随其卸载 / 失败收尾自动注销；
+   * 上述窗口外（如事件回调、定时器）调用不归属，需调用方自行注销。
+   *
+   * 失败隔离：注册过程（格式校验 / 依赖解析 / handler 工厂）与 handler 运行期抛错均被记录后忽略，
+   * 不影响目标 Mod，也不影响注册方成败。
+   */
+  registerLifecycleObserveDef(def: ILifecycleObserveDef): () => void
 }
 
 /**

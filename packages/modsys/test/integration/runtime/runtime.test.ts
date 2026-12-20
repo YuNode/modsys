@@ -8,6 +8,7 @@ import { SharedEngine, type SharedContext } from '../../../src/actions/shared/in
 import { createLoadModsUseCase } from '../../../src/actions/load-mods/index.js'
 import { createUnloadModsUseCase } from '../../../src/actions/unload-mods/index.js'
 import { assembleRuntimeMod } from '../../../src/builtin-mods/runtime/index.js'
+import { LifecycleObserveRegistry } from '../../../src/runtime-support/lifecycle-observe/index.js'
 import { runSys } from '../../../src/actions/run-sys/index.js'
 import { createQueue } from '../../../src/utils/queue.js'
 import { createHarness, type Harness } from '../../helpers/harness.js'
@@ -27,10 +28,11 @@ function bootstrap() {
   const recorder = recordEvents(bus)
   const registry = new Registry()
   const store = new SysStateStore()
-  const ctx: SharedContext = { bus, registry, store, queue: createQueue() }
+  const observe = new LifecycleObserveRegistry({ bus, registry, store })
+  const ctx: SharedContext = { bus, registry, store, queue: createQueue(), lifecycleObserve: observe }
   const loadMods = createLoadModsUseCase(ctx)
   const unloadMods = createUnloadModsUseCase(ctx)
-  const runtimeMod = assembleRuntimeMod({ bus, loadMods, unloadMods })
+  const runtimeMod = assembleRuntimeMod({ bus, loadMods, unloadMods, observe })
   const engine = new SharedEngine(ctx)
   engine.preloadRuntimeSync(runtimeMod)
   return { bus, recorder, registry, store, ctx, loadMods, unloadMods, runtimeMod, engine }

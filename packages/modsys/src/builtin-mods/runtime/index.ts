@@ -9,6 +9,7 @@
 import type { IEventService, IMod, IServiceDef } from '../../types.js'
 import type { LoadModsUseCase } from '../../actions/load-mods/load-mods.js'
 import type { UnloadModsUseCase } from '../../actions/unload-mods/unload-mods.js'
+import type { LifecycleObserveRegistry } from '../../runtime-support/lifecycle-observe/index.js'
 import { EventServiceImpl } from './event-service.js'
 import { SysServiceImpl } from './sys-service.js'
 
@@ -16,6 +17,8 @@ export interface RuntimeModDeps {
   bus: IEventService
   loadMods: LoadModsUseCase
   unloadMods: UnloadModsUseCase
+  /** 生命周期观察注册表（与 SharedContext.lifecycleObserve 为同一实例） */
+  observe: LifecycleObserveRegistry
 }
 
 export function assembleRuntimeMod(deps: RuntimeModDeps): IMod {
@@ -32,6 +35,7 @@ export function assembleRuntimeMod(deps: RuntimeModDeps): IMod {
       new SysServiceImpl({
         loadMods: deps.loadMods,
         unloadMods: deps.unloadMods,
+        observe: deps.observe,
       }),
     dependencies: ['eventService'],
   }

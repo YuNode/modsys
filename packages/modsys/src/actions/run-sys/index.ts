@@ -17,6 +17,7 @@ import { SharedEngine, type SharedContext } from '../shared/index.js'
 import { createLoadModsUseCase, rejectReservedNames } from '../load-mods/index.js'
 import { createUnloadModsUseCase } from '../unload-mods/index.js'
 import { assembleRuntimeMod } from '../../builtin-mods/runtime/index.js'
+import { LifecycleObserveRegistry } from '../../runtime-support/lifecycle-observe/index.js'
 import { makeErrorEntry, makeSysErrorPayload } from '../../utils/errors.js'
 import { now } from '../../utils/clock.js'
 import { createQueue } from '../../utils/queue.js'
@@ -30,12 +31,13 @@ export function runSys(mods: IMod[], opts?: ISysOptions): void {
   const registry = new Registry()
   const store = new SysStateStore()
   // 两个用例共用一条串行链：loadMods / unloadMods 互斥且完全串行
-  const ctx: SharedContext = { bus, registry, store, queue: createQueue() }
+  const observe = new LifecycleObserveRegistry({ bus, registry, store })
+  const ctx: SharedContext = { bus, registry, store, queue: createQueue(), lifecycleObserve: observe }
 
   const loadMods = createLoadModsUseCase(ctx)
   const unloadMods = createUnloadModsUseCase(ctx)
 
-  const runtimeMod = assembleRuntimeMod({ bus, loadMods, unloadMods })
+  const runtimeMod = assembleRuntimeMod({ bus, loadMods, unloadMods, observe })
 
   // 同步前置阶段：完整走加载时序并广播 mod:* / service:* 事件；工厂必须同步，失败直接 throw
   const engine = new SharedEngine(ctx)
