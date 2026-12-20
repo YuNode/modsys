@@ -1,27 +1,27 @@
 # modsys
 
-模块化 + 依赖注入框架（TypeScript / ESM / Node.js >= 26）。
+A modular + dependency injection framework (TypeScript / ESM / Node.js >= 26).
 
-应用的所有功能都由一个个 **Mod** 组成，没有例外；系统自身能力（`ISysService` 动态加载卸载、`IEventService` 事件总线）也由内置 `runtime` Mod 以服务形式提供。需要什么功能就加载什么 Mod，需要替换就卸载后换一个声明式实现。
+Every capability of the application is composed of individual **Mods** — no exceptions. The system's own capabilities (`ISysService` for dynamic load/unload, `IEventService` event bus) are likewise provided as services by the built-in `runtime` Mod. Load whichever Mod you need; to replace something, unload it and swap in a declarative implementation.
 
-## 特性
+## Features
 
-- **一切皆 Mod**：功能以 Mod 为单位装配；`IMod` 是纯数据（名字 + 服务定义 + 可选生命周期 / 代理），可序列化、可复用、可测试。
-- **依赖注入**：Mod 之间不直接 import 彼此实现，在 `dependencies` 中声明三种引用（接口 / 跨 Mod / Mod 内），由容器组装强类型 `options` 注入构造器或工厂；支持接口标签、可见性与冲突预检。
-- **动态加载 / 卸载**：`runSys` 引导批次 + 运行时 `loadMods` / `unloadMods`；完全串行、fail-fast、部分成功回滚、级联 `Pending` 与自动激活。
-- **事件感知成败**：`sys:ready` / `sys:error` 终态契约（互斥且恰好一次），全部 `mod:*` / `service:*` / `proxy:*` 过程事件先于终态派发完毕；等待型 `emit` 使 listener 完成时机对容器可见。
-- **生命周期扩展**：`IMod.lifecycle` 钩子 + 可选的 `registerLifecycleObserveDef` 只读观察他人生命周期。
-- **可选代理**：`proxies` 家族——`wrap`（方法级切面）与 `replace`（解析层原位替换实现）。
-- **配置注入**：`env` / `args` 双对象经 `sys:` 命名空间注入，不进事件、不可拦截。
-- **零运行时依赖**：仅 `devDependencies`（TypeScript / @types/node），产物为纯 ESM。
+- **Everything is a Mod**: functionality is assembled unit-by-unit as Mods; `IMod` is pure data (name + service definitions + optional lifecycle / proxies) — serializable, reusable, and testable.
+- **Dependency injection**: Mods never import each other's implementations directly. They declare three kinds of references in `dependencies` (interface / cross-mod / within-mod), and the container assembles strongly typed `options` injected into constructors or factories; interface tags, visibility, and conflict pre-checks are supported.
+- **Dynamic load / unload**: `runSys` bootstrap batch plus runtime `loadMods` / `unloadMods`; fully serialized, fail-fast, rollback on partial success, cascading `Pending`, and automatic activation.
+- **Success/failure observed via events**: a terminal-state contract of `sys:ready` / `sys:error` (mutually exclusive, exactly once); all `mod:*` / `service:*` / `proxy:*` progress events are dispatched before the terminal state; awaiting-style `emit` makes listener completion visible to the container.
+- **Lifecycle extensions**: `IMod.lifecycle` hooks plus the optional `registerLifecycleObserveDef` for read-only observation of others' lifecycles.
+- **Optional proxies**: the `proxies` family — `wrap` (method-level aspect) and `replace` (in-place replacement at the resolution layer).
+- **Config injection**: the `env` / `args` objects are injected via the `sys:` namespace; they don't enter events and can't be intercepted.
+- **Zero runtime dependencies**: only `devDependencies` (TypeScript / @types/node); the output is pure ESM.
 
-## 快速开始
+## Quick Start
 
 ```bash
 npm install modsys
 ```
 
-要求 ESM 项目（`"type": "module"`）、Node.js >= 26。
+Requires an ESM project (`"type": "module"`) and Node.js >= 26.
 
 ```ts
 import { runSys } from "modsys"
@@ -30,10 +30,10 @@ import type { IEventService, IMod, IServiceDef, ISysService } from "modsys"
 class LoggerService {
   constructor(options: { sysService: ISysService; eventService: IEventService }) {
     const { sysService, eventService } = options
-    // ✅ 事件回调中调用 loadMods 是安全的（会作为新任务排队）
+    // ✅ Calling loadMods inside an event callback is safe (queued as a new task)
     eventService.once("sys:ready", () => {
       console.log("all mods ready")
-      sysService.loadMods([/* 后续按需加载的 Mod */])
+      sysService.loadMods([/* Mods to load later, on demand */])
     })
   }
 }
@@ -50,39 +50,39 @@ export const loggerMod: IMod = {
   serviceDefs: [loggerServiceDef],
 }
 
-// runtime 由框架自动前置加载，无需传入；返回 void，成败经事件感知
+// runtime is auto-loaded first by the framework — no need to pass it; returns void; success/failure is observed via events
 runSys([loggerMod])
 ```
 
-注意：入口层不持有事件总线，整批成败通过 `sys:ready` / `sys:error` 事件获知，需要至少一个已加载 Mod 注入 `IEventService` 监听（建议做一个排在最前的观测 Mod）。完整示例见[快速开始](./docs-usage/01-快速开始.md)。
+Note: the entry layer doesn't hold the event bus. Batch-wide success/failure is learned through the `sys:ready` / `sys:error` events, which requires at least one already-loaded Mod to inject `IEventService` and listen (a dedicated observation Mod placed first is recommended). A complete example is in [Quick Start](./docs-usage/01-快速开始.md).
 
-## 文档
+## Documentation
 
-**使用文档**（面向使用者，按顺序阅读）：
+**Usage documentation** (for users, read in order):
 
-- [使用文档总览](./docs-usage/README.md)
-- [01 快速开始](./docs-usage/01-快速开始.md) · [02 定义 Mod 与服务](./docs-usage/02-定义Mod与服务.md) · [03 启动与感知成败](./docs-usage/03-启动与感知成败.md) · [04 生命周期与事件](./docs-usage/04-生命周期与事件.md)
-- [05 动态加载、卸载与替换](./docs-usage/05-动态加载卸载与替换.md) · [06 代理进阶](./docs-usage/06-代理进阶.md) · [07 配置](./docs-usage/07-配置.md) · [08 最佳实践与 FAQ](./docs-usage/08-最佳实践与FAQ.md)
+- [Usage Docs Overview](./docs-usage/README.md)
+- [01 Quick Start](./docs-usage/01-快速开始.md) · [02 Defining Mods and Services](./docs-usage/02-定义Mod与服务.md) · [03 Starting Up and Observing Success/Failure](./docs-usage/03-启动与感知成败.md) · [04 Lifecycle and Events](./docs-usage/04-生命周期与事件.md)
+- [05 Dynamic Loading, Unloading, and Replacement](./docs-usage/05-动态加载卸载与替换.md) · [06 Advanced Proxies](./docs-usage/06-代理进阶.md) · [07 Configuration](./docs-usage/07-配置.md) · [08 Best Practices and FAQ](./docs-usage/08-最佳实践与FAQ.md)
 
-**设计文档**（机制原理与取舍）：
+**Design documentation** (mechanisms and trade-offs, in Chinese):
 
-- [设计总览](./docs-design/readme.md)
-- [接口设计](./docs-design/接口设计/README.md)（外部接口、使用细节、wrap / replace 代理、配置）
-- [实现设计](./docs-design/实现设计/README.md)（模块划分、状态与共享时序引擎）
-- [测试设计](./docs-design/测试设计/README.md)
+- [Design Overview](./docs-design/readme.md)
+- [Interface Design](./docs-design/接口设计/README.md) (external interfaces, usage details, wrap / replace proxies, configuration)
+- [Implementation Design](./docs-design/实现设计/README.md) (module breakdown, state & shared timing engine)
+- [Test Design](./docs-design/测试设计/README.md)
 
-## 开发
+## Development
 
-环境要求：Node.js >= 26、npm >= 9、TypeScript >= 5.6（仅类型侧）。仓库是 npm workspaces 单包形态，发布包为 [`packages/modsys`](./packages/modsys)。
+Requirements: Node.js >= 26, npm >= 9, TypeScript >= 5.6 (type-side only). The repo is an npm workspaces single-package setup; the published package is [`packages/modsys`](./packages/modsys).
 
 ```bash
-npm install          # 安装依赖
-npm run build        # 构建全部工作区（tsc）
-npm run typecheck    # 包内：源码 + 测试源码类型检查
-npm test             # 包内：编译测试并运行 node:test
-npm run lint         # 预留
+npm install          # install dependencies
+npm run build        # build all workspaces (tsc)
+npm run typecheck    # in-package: type-check sources + tests
+npm test             # in-package: compile tests and run node:test
+npm run lint         # reserved
 ```
 
 ## License
 
-MIT（见 [`packages/modsys/package.json`](./packages/modsys/package.json)）。
+MIT (see [`packages/modsys/package.json`](./packages/modsys/package.json)).

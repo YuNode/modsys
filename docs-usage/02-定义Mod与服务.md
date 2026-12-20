@@ -1,36 +1,36 @@
-# 定义 Mod 与服务
+# Defining Mods and Services
 
-## `IMod`：Mod 定义
+## `IMod`: Mod Definition
 
 ```ts
 export interface IMod {
-  name: string                     // Mod 名称，全局唯一；'runtime' 为内置保留名
-  serviceDefs: IServiceDef[]       // 服务定义列表（纯切面 Mod 可为空数组）
-  lifecycle?: ILifecycleDef       // 可选：Mod 级生命周期钩子（见《生命周期与事件》）
-  proxies?: IProxyDef[]            // 可选：wrap / replace 代理（见《代理进阶》）
-  metadata?: Record<string, any>   // 预留元数据，框架不解释，供宿主 / 工具读取
+  name: string                     // Mod name, globally unique; 'runtime' is a built-in reserved name
+  serviceDefs: IServiceDef[]       // list of service definitions (may be empty for a pure-aspect Mod)
+  lifecycle?: ILifecycleDef       // optional: Mod-level lifecycle hooks (see "Lifecycle and Events")
+  proxies?: IProxyDef[]            // optional: wrap / replace proxies (see "Advanced Proxies")
+  metadata?: Record<string, any>   // reserved metadata; the framework doesn't interpret it, hosts/tools may read it
 }
 ```
 
-`IMod` 是**纯数据**，没有任何行为方法。动态替换就是「复制一份定义、换掉目标字段」（如 `serviceImpl`），再走正常的加载 / 卸载流程。
+`IMod` is **pure data** with no behavioral methods. Dynamic replacement means "copy the definition, swap the target field" (e.g. `serviceImpl`), then go through the normal load/unload flow.
 
-## `IServiceDef`：服务定义
+## `IServiceDef`: Service Definition
 
 ```ts
 export interface IServiceDef<S extends IService = IService, Opts = any> {
-  serviceTag: ServiceTag                  // 服务标识，Mod 内唯一
-  serviceImpl: IServiceImpl<S, Opts>      // 类构造器或工厂函数（可异步）
-  dependencies?: DependencyDesc[]         // 依赖声明（字符串形式，见下）
-  serviceInterfaceTag?: InterfaceTag      // 接口契约标签（I 开头）；隐含 public
-  serviceScope?: 'private' | 'public'     // 可见性，默认 private
+  serviceTag: ServiceTag                  // service identifier, unique within the Mod
+  serviceImpl: IServiceImpl<S, Opts>      // class constructor or factory function (may be async)
+  dependencies?: DependencyDesc[]         // dependency declarations (string form; see below)
+  serviceInterfaceTag?: InterfaceTag      // interface contract tag (leading I); implies public
+  serviceScope?: 'private' | 'public'     // visibility; defaults to private
 }
 ```
 
-两个泛型参数是给宿主用的编译期标注：`S` 是实例类型，`Opts` 是注入 options 的形状。二者仅影响类型推导，运行时不做校验；**别名与 `Opts` 字段名的一致性由开发者保证**，写错会在加载期暴露。
+The two generic parameters are compile-time annotations for the host: `S` is the instance type and `Opts` is the shape of the injected options. They only affect type inference; there is no runtime validation; **consistency between aliases and `Opts` field names is the developer's responsibility** — mistakes surface at load time.
 
-### 服务实现的两种形态
+### Two Forms of Service Implementation
 
-**类形态**：容器 `new` 构造器并传入组装好的 `options`。
+**Class form**: the container `new`s the constructor and passes the assembled `options`.
 
 ```ts
 class OrderService {
@@ -38,7 +38,7 @@ class OrderService {
 }
 ```
 
-**工厂形态**：允许 `async`，连接数据库、读远程配置等异步初始化直接放进去。
+**Factory form**: `async` allowed; put async initialization like DB connections or remote config reads right in.
 
 ```ts
 const dbServiceDef: IServiceDef<DbService> = {
@@ -50,7 +50,7 @@ const dbServiceDef: IServiceDef<DbService> = {
 }
 ```
 
-**函数形态服务**：服务实例本身可以就是一个函数（`IService = object`，函数也满足）。工厂返回它即可，DI 用法与其他形态一致：
+**Function-shaped services**: the service instance itself can be a function (`IService = object`, and functions satisfy it too). Just have the factory return it; DI usage is identical to the other forms:
 
 ```ts
 type GreetFn = (name: string) => string
@@ -63,42 +63,42 @@ function greet(logger: ILoggerService, name: string): string {
 const greetServiceDef: IServiceDef<GreetFn, { logger: ILoggerService }> = {
   serviceTag: "greet",
   serviceInterfaceTag: "IGreetService",
-  serviceImpl: ({ logger }) => (name) => greet(logger, name), // 工厂内联
+  serviceImpl: ({ logger }) => (name) => greet(logger, name), // inline factory
   dependencies: ["logger=interface:ILoggerService"],
 }
 ```
 
-> 注意：generator / async generator 形态的函数服务**不可被 wrap 代理拦截**（迭代协议会被破坏），MVP 边界之外。
+> Note: generator / async-generator shaped function services **cannot be intercepted by wrap proxies** (the iteration protocol would break) — outside the MVP boundary.
 
-## 依赖引用的写法（dependencies）
+## Writing Dependency References (`dependencies`)
 
-`DependencyDesc` 是字符串，格式 `<alias>=<ref>`，别名可选。四种引用：
+`DependencyDesc` is a string of the form `<alias>=<ref>`; the alias is optional. Four kinds of references:
 
-| 形式 | 示例 | 注入字段名 | 说明 |
+| Form | Example | Injected field name | Notes |
 | --- | --- | --- | --- |
-| Mod 内引用 | `"logger"` | `logger` | 裸 tag，不得含 `.`；容器按拓扑序保证先实例化被依赖方 |
-| 跨 Mod 引用 | `"mod:runtime.eventService"` | `eventService` | 取目标 Mod 的服务；受可见性约束；目标未加载则本 Mod 转 Pending |
-| 跨 Mod 引用（带别名） | `"token=mod:auth.token"` | `token` | 别名即 options 键名 |
-| 接口引用 | `"t=interface:ITokenService"` | `t` | **必须带别名**；从接口注册表查找存活实现；无提供者则 Pending |
-| 系统命名空间 | `"env=sys:env"` / `"cfg=sys:args"` | `env` / `cfg` | 注入运行时上下文值而非服务，永不缺失；详见[配置](./07-配置.md) |
+| Within-Mod reference | `"logger"` | `logger` | bare tag; must not contain `.`; the container instantiates the depended-on party first, guaranteed by topological order |
+| Cross-Mod reference | `"mod:runtime.eventService"` | `eventService` | fetches a service from the target Mod; subject to visibility; if the target isn't loaded this Mod goes Pending |
+| Cross-Mod reference (aliased) | `"token=mod:auth.token"` | `token` | the alias is the options key |
+| Interface reference | `"t=interface:ITokenService"` | `t` | **alias required**; looks up a live implementation in the interface registry; Pending when no provider exists |
+| System namespace | `"env=sys:env"` / `"cfg=sys:args"` | `env` / `cfg` | injects runtime context values rather than services; never missing; see [Configuration](./07-配置.md) |
 
-规则要点：
+Key rules:
 
-- 省略别名时，字段名取**引用末段的 serviceTag**（`sys:` 取目标名）。
-- 解析按前缀判定，顺序固定：`interface:` → `mod:` → `sys:` → 无前缀。未知前缀、未知 `sys:` 目标一律**加载期报错**。
-- `mod:` 引用剩余部分按第一个 `.` 切分为 `modName.serviceTag`，缺任一侧或 serviceTag 侧再含 `.` 均报错。
-- `dependencies` 数组中声明的顺序不决定实例化顺序（按依赖拓扑序，并列者按声明序），只影响 options 组装。
+- When the alias is omitted, the field name is the **last segment's serviceTag of the reference** (for `sys:`, the target name).
+- Resolution decides by prefix, in a fixed order: `interface:` → `mod:` → `sys:` → no prefix. Unknown prefixes and unknown `sys:` targets are **load-time errors**.
+- For a `mod:` reference, the remainder is split at the first `.` into `modName.serviceTag`; missing either side, or further dots on the serviceTag side, are errors.
+- The declaration order in the `dependencies` array does not determine instantiation order (topological order, ties broken by declaration order); it only affects options assembly.
 
-### 一个服务同时用三种引用
+### One Service Using All Three Reference Kinds
 
 ```ts
 import type { IEventService, IMod, IServiceDef } from "modsys"
-import type { ILoggerService, ITokenService } from "./contracts" // 服务契约：本地声明或共享文件
+import type { ILoggerService, ITokenService } from "./contracts" // service contracts: declared locally or in a shared file
 
 class OrderService {
   constructor(options: {
-    logger: ILoggerService   // 同 Mod 内的服务
-    token: ITokenService     // 别的 Mod（auth）的服务
+    logger: ILoggerService   // service of the same Mod
+    token: ITokenService     // service of another Mod (auth)
     eventService: IEventService
   }) {}
 }
@@ -111,40 +111,40 @@ const orderServiceDef: IServiceDef<OrderService, {
   serviceTag: "order",
   serviceImpl: OrderService,
   dependencies: [
-    "logger",                        // Mod 内引用
-    "token=mod:auth.token",          // 跨 Mod 引用（别名 token）
-    "mod:runtime.eventService",      // 内置 runtime 的事件总线，字段名 eventService
+    "logger",                        // within-Mod reference
+    "token=mod:auth.token",          // cross-Mod reference (alias token)
+    "mod:runtime.eventService",      // built-in runtime event bus; field name eventService
   ],
 }
 ```
 
-> 习惯写法：注入系统服务时推荐 `'mod:runtime.sysService'` / `'mod:runtime.eventService'`（省略别名），字段名即 `sysService` / `eventService`。
+> Common practice: when injecting system services, prefer `'mod:runtime.sysService'` / `'mod:runtime.eventService'` (alias omitted); the field names become `sysService` / `eventService`.
 
-## 可见性与接口契约
+## Visibility and Interface Contracts
 
-- `serviceScope` 默认 `'private'`：只能在本 Mod 内被引用。
-- `'public'`：可被跨 Mod 引用（`mod:xxx`）与接口引用。
-- 声明 `serviceInterfaceTag` 即**隐含 public**；同时显式写 `serviceScope: 'private'` 视为冲突，**加载期报错**。
-- 接口标签（`I` 开头的 `InterfaceTag`）在**当前存活实例范围内唯一**：
-  - 冲突预检先于实例化，发现冲突立即失败，不会产生孤儿实例；
-  - 标签随实例创建占用、随销毁释放；`Pending` / `Error` 状态不占用；
-  - 因此同一接口的新旧实现不能并存，替换只能串行（先卸后载，或用 `replace` 代理原位替换）。
+- `serviceScope` defaults to `'private'`: can only be referenced within its own Mod.
+- `'public'`: can be referenced across Mods (`mod:xxx`) and via interface references.
+- Declaring `serviceInterfaceTag` **implies public**; explicitly writing `serviceScope: 'private'` alongside is a conflict and a **load-time error**.
+- Interface tags (an `InterfaceTag` starting with `I`) are **unique among currently live instances**:
+  - Conflict pre-check happens before instantiation; conflicts fail immediately with no orphan instances;
+  - A tag is occupied when its instance is created and released when destroyed; `Pending` / `Error` states don't occupy it;
+  - Therefore old and new implementations of the same interface can't coexist — replacement must be serial (unload first, then load, or use a `replace` proxy for in-place swapping).
 
-报错信息会包含冲突双方的 `modName.serviceTag`，便于定位。
+Error messages include both sides' `modName.serviceTag` for easy locating.
 
-## 约束与红线
+## Constraints and Red Lines
 
-- **禁止在 service 构造器 / 工厂执行期间调用 `loadMods` / `unloadMods`**（重入会导致状态机错乱）。需要动态加载时，请在事件回调中进行——listener 中调用会作为**新任务排队**，安全。
-- `runtime` 不可卸载，对它的卸载请求按失败处理。
-- 循环依赖（本批内部闭环且无外部供给）按普通加载失败处理，报错列出环节点 mod 名。
-- 接口引用指向 private 服务、跨 Mod 引用指向 private 服务，均在加载期报错。
+- **Never call `loadMods` / `unloadMods` during service constructor / factory execution** (reentrancy corrupts the state machine). For dynamic loading, do it in event callbacks — calls from listeners are **queued as new tasks**, which is safe.
+- `runtime` cannot be unloaded; unload requests against it are treated as failures.
+- Circular dependencies (a cycle internal to the batch with no external supply) are treated as ordinary load failures; the error lists the participating mod names.
+- Interface references pointing at private services, and cross-mod references pointing at private services, are load-time errors.
 
-## 命名约定与文件组织
+## Naming Conventions and File Organization
 
-- Mod `name`：全局唯一、语义化；不要使用保留名 `runtime`。
-- `serviceTag`：Mod 内唯一、语义化。
-- `serviceInterfaceTag`：`I` + 名词，语义唯一。
-- 推荐结构：**服务实现与其服务定义同文件**，Mod 只做聚合：
+- Mod `name`: globally unique, semantic; don't use the reserved name `runtime`.
+- `serviceTag`: unique within the Mod, semantic.
+- `serviceInterfaceTag`: `I` + noun, semantically unique.
+- Recommended structure: **service implementation and its service definition in the same file**; the Mod only aggregates:
 
 ```
 mods/logger/
@@ -152,9 +152,9 @@ mods/logger/
   index.ts            # export const loggerMod: IMod = { name: "logger", serviceDefs: [loggerServiceDef] }
 ```
 
-- 预期会被替换的 Mod，建议导出定义常量或工厂函数 `createXxxMod(): IMod`，便于重组。
+- For Mods expected to be replaced, export a definition constant or a factory `createXxxMod(): IMod` for easy recomposition.
 
-### 推荐：具名实现 + 逐字段展开
+### Recommended: named implementation + field-by-field expansion
 
 ```ts
 export const loggerMod: IMod = {
@@ -163,21 +163,21 @@ export const loggerMod: IMod = {
 }
 ```
 
-### 不推荐：全内联
+### Not recommended: fully inline
 
 ```ts
 runSys([{
   name: "logger",
   serviceDefs: [{
     serviceTag: "logger",
-    serviceImpl: class { /* 匿名内联 */ },
+    serviceImpl: class { /* anonymous inline */ },
   }],
 }])
 ```
 
-问题：可读性差、难以复用与测试；出现冲突或异常时无从定位到具体声明。核心原则是**展开优于内联**。
+Problem: poor readability, hard to reuse and test; when a conflict or exception occurs you can't trace it to a specific declaration. The core principle: **expansion over inlining**.
 
-## 下一步
+## Next Steps
 
-- 启动批次、感知成败 → [启动与感知成败](./03-启动与感知成败.md)
-- 服务需要初始化和清理时机 → [生命周期与事件](./04-生命周期与事件.md)
+- Startup batches, observing success/failure → [Starting Up and Observing Success/Failure](./03-启动与感知成败.md)
+- Services need initialization/cleanup hooks → [Lifecycle and Events](./04-生命周期与事件.md)
