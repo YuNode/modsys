@@ -1,5 +1,7 @@
 # Best Practices and FAQ
 
+> 中文版本：[最佳实践与 FAQ](./08-最佳实践与FAQ.zh.md)
+
 ## Code Style Checklist
 
 - `serviceImpl` uses **named classes / named factory functions**, never anonymous inline implementations;

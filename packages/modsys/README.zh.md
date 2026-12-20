@@ -1,5 +1,7 @@
 # modsys
 
+> English version: [modsys](./README.md)
+
 模块化 + 依赖注入框架（TypeScript / ESM / Node.js >= 26）。
 
 应用的所有功能都由一个个 **Mod** 组成，没有例外；系统自身能力（`ISysService` 动态加载卸载、`IEventService` 事件总线）也由内置 `runtime` Mod 以服务形式提供。需要什么功能就加载什么 Mod，需要替换就卸载后换一个声明式实现。

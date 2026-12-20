@@ -1,5 +1,7 @@
 # modsys 使用文档
 
+> English version: [modsys Usage Documentation](./README.md)
+
 modsys 是一个**模块化 + 依赖注入**框架：应用的所有功能都由一个个 **Mod** 组成，系统自身能力（`ISysService` / `IEventService`）也由内置 `runtime` Mod 以服务形式提供。需要什么功能就加载什么 Mod，需要替换就卸载后换一个声明式实现。
 
 本目录面向使用者，只讲「怎么用」；机制原理与设计取舍见 [设计文档](../docs-design/readme.md)。

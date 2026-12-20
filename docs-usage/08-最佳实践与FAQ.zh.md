@@ -1,5 +1,7 @@
 # 最佳实践与 FAQ
 
+> English version: [Best Practices and FAQ](./08-最佳实践与FAQ.md)
+
 ## 代码风格清单
 
 - `serviceImpl` 用**具名类 / 具名工厂函数**，不用匿名内联实现；

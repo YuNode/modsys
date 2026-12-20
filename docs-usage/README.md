@@ -1,5 +1,7 @@
 # modsys Usage Documentation
 
+> 中文版本：[modsys 使用文档](./README.zh.md)
+
 modsys is a **modular + dependency injection** framework: every feature of an application is composed of individual **Mods**, and the system's own capabilities (`ISysService` / `IEventService`) are also provided as services by the built-in `runtime` Mod. Load whichever Mod you need; to replace something, unload it and swap in a declarative implementation.
 
 This directory is for users and covers "how to use it"; mechanisms and design trade-offs live in the [design documentation](../docs-design/readme.md) (Chinese).

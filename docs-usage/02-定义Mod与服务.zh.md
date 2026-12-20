@@ -1,5 +1,7 @@
 # 定义 Mod 与服务
 
+> English version: [Defining Mods and Services](./02-定义Mod与服务.md)
+
 ## `IMod`：Mod 定义
 
 ```ts

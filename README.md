@@ -1,5 +1,7 @@
 # modsys
 
+> 中文版本：[modsys](./README.zh.md)
+
 A modular + dependency injection framework (TypeScript / ESM / Node.js >= 26).
 
 Every capability of the application is composed of individual **Mods** — no exceptions. The system's own capabilities (`ISysService` for dynamic load/unload, `IEventService` event bus) are likewise provided as services by the built-in `runtime` Mod. Load whichever Mod you need; to replace something, unload it and swap in a declarative implementation.
