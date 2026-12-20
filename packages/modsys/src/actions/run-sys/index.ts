@@ -6,7 +6,8 @@
  * 不纳入 sys:error 体系）→ 入队加载用户 Mods → 本批任务彻底结束后发出终态事件。
  *
  * 终态契约：runtime 前置同步加载成功的前提下，每个批次 sys:ready 与 sys:error
- * 必有且只有一个被 emit；所有 mod:* / service:* / proxy:* 事件先于终态事件派发完毕。
+ * 必有且只有一个被 emit；所有 mod:* / service:* / proxy:* 事件先于终态事件派发完毕，
+ * 且终态事件自身亦经**等待型 emit** 派发（其 listener 完成后本批任务才算彻底结束）。
  */
 
 import type { IMod, ISysOptions, ModErrorEntry, SysErrorPayload } from '../../types.js'
@@ -48,20 +49,21 @@ export function runSys(mods: IMod[], opts?: ISysOptions): void {
 
   // 本批加载（入队，串行）；返回 void——成败一律经事件感知。系统级输入随入口下传
   void loadMods(mods, { sys: opts }).then(
-    (outcome) => {
+    async (outcome) => {
       // runSys 承诺全部 Loaded：结束仍 Pending（或 settle 激活失败）即 sys:error
       const errors: ModErrorEntry[] = [...outcome.autoErrors]
       for (const name of outcome.pending) {
         errors.push(makePendingEntry(store, name))
       }
+      // 等待型 emit：终态事件的 listener 完成时机对本批任务可见（契约一致性）
       if (errors.length > 0) {
-        void bus.emit('sys:error', makeSysErrorPayload(errors))
+        await bus.emit('sys:error', makeSysErrorPayload(errors))
       } else {
-        void bus.emit('sys:ready', { timestamp: now() })
+        await bus.emit('sys:ready', { timestamp: now() })
       }
     },
-    (payload: SysErrorPayload) => {
-      void bus.emit('sys:error', payload)
+    async (payload: SysErrorPayload) => {
+      await bus.emit('sys:error', payload)
     },
   )
 }

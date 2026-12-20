@@ -3,7 +3,9 @@
  *
  * - 由 `ISysService.registerLifecycleObserveDef` 驱动：校验定义 → 组装 options → 调用
  *   handler 工厂 → 按 events 订阅总线；目标事件到达时按 `target` 精确匹配（payload.modName）。
- * - 归属治理：注册时记录 owner（引擎窗口内捕获的注册方 Mod，见 owner.ts）；
+ * - 归属治理：owner（注册归属窗口）为 **per-container** 状态，由本注册表持有：
+ *   引擎在 service / lifecycle.service / wrap handler 工厂 / 生命周期方法执行期间经
+ *   `setOwner` 写入（与 SharedContext.instantiation 同步），注册时捕获；
  *   `unregisterByOwner` 由引擎在注册方卸载 / 失败收尾时调用，避免监听残留。
  * - 失败隔离：注册过程（校验 / 依赖解析 / handler 工厂）的任何异常一律记录后忽略并返回
  *   空注销函数；运行期 handler 抛错同样记录忽略——既不影响目标 Mod，也不影响注册方成败。
@@ -46,8 +48,20 @@ export interface LifecycleObserveRegistryDeps {
 
 export class LifecycleObserveRegistry {
   private readonly entries: ObserveEntry[] = []
+  /** 注册归属窗口：当前正代表某 Mod 执行的 Mod 名；null = 窗口外 */
+  private currentOwner: string | null = null
 
   constructor(private readonly deps: LifecycleObserveRegistryDeps) {}
+
+  /** 进入 / 离开注册归属窗口；引擎成对调用（per-container 状态） */
+  setOwner(name: string | null): void {
+    this.currentOwner = name
+  }
+
+  /** 当前注册归属窗口对应的 Mod 名；null 表示窗口外 */
+  getOwner(): string | null {
+    return this.currentOwner
+  }
 
   /** 当前存活的观察注册数（测试 / 诊断用） */
   get size(): number {

@@ -9,7 +9,6 @@ import type { ILifecycleObserveDef, ILoadModsOptions, IMod, ISysService } from '
 import type { LoadModsUseCase } from '../../actions/load-mods/load-mods.js'
 import type { UnloadModsUseCase } from '../../actions/unload-mods/unload-mods.js'
 import type { LifecycleObserveRegistry } from '../../runtime-support/lifecycle-observe/index.js'
-import { currentLifecycleOwner } from '../../runtime-support/lifecycle-observe/owner.js'
 
 export interface SysServiceDeps {
   loadMods: LoadModsUseCase
@@ -30,7 +29,7 @@ export class SysServiceImpl implements ISysService {
   }
 
   registerLifecycleObserveDef(def: ILifecycleObserveDef): () => void {
-    // 引擎窗口内调用 → 捕获注册方 Mod；窗口外为 null（不归属，需自行注销）
-    return this.deps.observe.register(def, currentLifecycleOwner() ?? undefined)
+    // 引擎窗口内调用 → 捕获注册方 Mod（per-container owner）；窗口外为 null（不归属，需自行注销）
+    return this.deps.observe.register(def, this.deps.observe.getOwner() ?? undefined)
   }
 }

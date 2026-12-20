@@ -13,7 +13,7 @@ import { Registry } from '../../runtime-support/di/registry.js'
 import { parseDependency } from '../../runtime-support/di/dependency.js'
 import type { GraphServiceNode } from '../../runtime-support/graph/dep-graph.js'
 import { SysStateStore } from '../../sys-state/store.js'
-import { SharedEngine, isInsideInstantiation, settle, type BatchResult, type SharedContext } from '../shared/index.js'
+import { SharedEngine, settle, type BatchResult, type SharedContext } from '../shared/index.js'
 import { createQueue } from '../../utils/queue.js'
 import { makeErrorEntry, makeSysErrorPayload } from '../../utils/errors.js'
 import { now } from '../../utils/clock.js'
@@ -31,7 +31,7 @@ export function createLoadModsUseCase(ctx: SharedContext): LoadModsUseCase {
   const queue = ctx.queue ?? createQueue()
 
   return (mods: IMod[], opts?: ILoadModsOptions): Promise<LoadBatchOutcome> => {
-    assertCallableContext()
+    assertCallableContext(engine)
     rejectReservedNames(mods)
     return queue.enqueue(async () => {
       const result = await engine.loadBatch(mods, opts?.sys)
@@ -42,7 +42,7 @@ export function createLoadModsUseCase(ctx: SharedContext): LoadModsUseCase {
       }
 
       // 死锁：仍 Pending 且「本批内部闭环、无外部供给」→ 按普通加载失败处理
-      const deadlock = detectDeadlock(engine)
+      const deadlock = await detectDeadlock(engine)
       if (deadlock) {
         throw makeSysErrorPayload([deadlock])
       }
@@ -61,9 +61,9 @@ export function createLoadModsUseCase(ctx: SharedContext): LoadModsUseCase {
   }
 }
 
-/** 重入防护：service 实例化（构造器 / 工厂同步执行）期间禁止 load / unload */
-function assertCallableContext(): void {
-  if (isInsideInstantiation()) {
+/** 重入防护：service 实例化（构造器 / 工厂同步执行）期间禁止 load / unload（per-container 窗口） */
+function assertCallableContext(engine: SharedEngine): void {
+  if (engine.isInsideInstantiation()) {
     throw new Error(
       '[modsys] reentrant call: loadMods / unloadMods must not be invoked during service instantiation; use event callbacks instead',
     )
@@ -103,7 +103,7 @@ function summarizeMissing(services: Array<{ missing?: string[] }>): string[] {
  * 对待定 Pending 的服务构图（边 = 指向「同样 Pending」节点的依赖引用），DFS 找环。
  * 命中环说明本批内部闭环且无外部供给——永远不会被满足，属死锁。
  */
-function detectDeadlock(engine: SharedEngine): ModErrorEntry | null {
+async function detectDeadlock(engine: SharedEngine): Promise<ModErrorEntry | null> {
   const store: SysStateStore = engine.store
   const registry: Registry = engine.registry
   const pending = store.findPending()
@@ -182,7 +182,8 @@ function detectDeadlock(engine: SharedEngine): ModErrorEntry | null {
     const rec = store.getMod(modName)
     store.markModError(modName, error)
     const def = rec?.def ?? ({ name: modName, serviceDefs: [] } as IMod)
-    void engine.bus.emit('mod:error', { modName, mod: def, error, timestamp: now() })
+    // 等待型 emit：保证 mod:error 的 listener 完成后才进入终态事件（契约一致性）
+    await engine.bus.emit('mod:error', { modName, mod: def, error, timestamp: now() })
   }
   const first = modNames[0]
   const firstRec = store.getMod(first)

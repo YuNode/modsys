@@ -7,7 +7,7 @@
  */
 
 import type { IMod, ModErrorEntry } from '../../types.js'
-import { SharedEngine, isInsideInstantiation, settle, type BatchResult, type SharedContext } from '../shared/index.js'
+import { SharedEngine, settle, type BatchResult, type SharedContext } from '../shared/index.js'
 import { createQueue } from '../../utils/queue.js'
 import { makeSysErrorPayload } from '../../utils/errors.js'
 
@@ -24,7 +24,7 @@ export function createUnloadModsUseCase(ctx: SharedContext): UnloadModsUseCase {
   const queue = ctx.queue ?? createQueue()
 
   return (mods: IMod[]): Promise<UnloadBatchOutcome> => {
-    if (isInsideInstantiation()) {
+    if (engine.isInsideInstantiation()) {
       throw new Error(
         '[modsys] reentrant call: loadMods / unloadMods must not be invoked during service instantiation; use event callbacks instead',
       )

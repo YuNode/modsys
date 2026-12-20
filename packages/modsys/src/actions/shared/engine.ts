@@ -30,10 +30,7 @@ import { createServiceResolver } from '../../runtime-support/di/resolver.js'
 import { dependentsClosure, topoSortLocal, type GraphServiceNode } from '../../runtime-support/graph/dep-graph.js'
 import { parseProxyTarget } from '../../runtime-support/aop/service-proxy.js'
 import type { NormalizedProxyDef } from '../../runtime-support/aop/proxy.js'
-import {
-  LifecycleObserveRegistry,
-  setLifecycleOwner,
-} from '../../runtime-support/lifecycle-observe/index.js'
+import { LifecycleObserveRegistry } from '../../runtime-support/lifecycle-observe/index.js'
 import { SysStateStore, proxyKeyOf, type ModRecord } from '../../sys-state/store.js'
 import { dispatchLifecycle, dispatchLifecycleSwallow } from './lifecycle.js'
 import { now } from '../../utils/clock.js'
@@ -55,6 +52,16 @@ export interface SharedContext {
    * 可选以兼容最小装配；提供时引擎在注册方卸载 / 失败收尾时自动注销其观察。
    */
   lifecycleObserve?: LifecycleObserveRegistry
+  /**
+   * 实例化窗口状态（**每个容器一份**，per-container）：当前正在执行 service /
+   * lifecycle.service / wrap handler 工厂的 Mod 名；null = 不在窗口内。
+   *
+   * - 重入防护：窗口内禁止 loadMods / unloadMods（用例据此拦截）；
+   * - 归属窗口：与生命周期观察注册表的 owner 同步，窗口内注册 → 归属该 Mod。
+   *
+   * 未显式提供时引擎惰性初始化，保持最小装配兼容。
+   */
+  instantiation?: { modName: string | null }
 }
 
 export interface BatchResult {
@@ -75,24 +82,9 @@ interface PlannedStep {
 
 /* ------------------------------ 重入防护 ------------------------------ */
 
-let instantiatingMod: string | null = null
-
-/** 是否处于 service 实例化（构造器 / 工厂同步执行）窗口内 */
-export function isInsideInstantiation(): boolean {
-  return instantiatingMod !== null
-}
-
-function enterInstantiation(modName: string): void {
-  instantiatingMod = modName
-  // 实例化窗口同时是「生命周期观察注册归属」窗口（service / lifecycle.service /
-  // wrap handler 工厂内注册 → 归属该 Mod，随其卸载 / 失败收尾自动注销）
-  setLifecycleOwner(modName)
-}
-
-function leaveInstantiation(): void {
-  instantiatingMod = null
-  setLifecycleOwner(null)
-}
+// 实例化窗口状态为 **per-container**（存于 SharedContext），不再使用模块级变量：
+// 同一进程运行多个容器（多次 runSys）时互不串味。迁移方法见类内
+// instantiationState / isInsideInstantiation / enterInstantiation / leaveInstantiation。
 
 function isThenable<T>(v: T | Promise<T>): v is Promise<T> {
   return typeof v === 'object' && v !== null && typeof (v as any).then === 'function'
@@ -113,6 +105,31 @@ export class SharedEngine {
 
   get bus(): IEventService {
     return this.ctx.bus
+  }
+
+  /* ------------------- 实例化窗口（per-container） ------------------- */
+
+  private instantiationState(): { modName: string | null } {
+    if (!this.ctx.instantiation) this.ctx.instantiation = { modName: null }
+    return this.ctx.instantiation
+  }
+
+  /** 是否处于 service 实例化（构造器 / 工厂 / handler 工厂执行）窗口内 */
+  isInsideInstantiation(): boolean {
+    return this.instantiationState().modName !== null
+  }
+
+  private enterInstantiation(modName: string): void {
+    this.instantiationState().modName = modName
+    // 实例化窗口同时是「生命周期观察注册归属」窗口（service / lifecycle.service /
+    // wrap handler 工厂内注册 → 归属该 Mod，随其卸载 / 失败收尾自动注销）；
+    // owner 状态由注册表 per-container 持有（setOwner / getOwner）
+    this.ctx.lifecycleObserve?.setOwner(modName)
+  }
+
+  private leaveInstantiation(): void {
+    this.instantiationState().modName = null
+    this.ctx.lifecycleObserve?.setOwner(null)
   }
 
   /* ============================== 加载 ============================== */
@@ -533,31 +550,31 @@ export class SharedEngine {
     syncEmit('mod:loading', { modName: name, mod: def, timestamp: now() })
     const lcInst = this.createLifecycleSync(def, name)
     // runtime 前置阶段同样开启注册归属窗口（保持语义一致；builtin runtime 不会注册观察）
-    setLifecycleOwner(name)
+    this.ctx.lifecycleObserve?.setOwner(name)
     try {
       syncDispatch(lcInst, 'onModLoading', { event: 'mod:loading', mod: def })
     } finally {
-      setLifecycleOwner(null)
+      this.ctx.lifecycleObserve?.setOwner(null)
     }
 
     const instanced: Record<string, IInstanceService> = {}
     for (const step of plan) {
       const options = buildOptions(step.sd.dependencies, this.makeResolver(name))
-      enterInstantiation(name)
+      this.enterInstantiation(name)
       let raw: IService | Promise<IService>
       try {
         raw = instantiateService(step.sd.serviceImpl, options)
       } catch (e) {
-        leaveInstantiation()
+        this.leaveInstantiation()
         throw e
       }
       if (isThenable(raw)) {
-        leaveInstantiation()
+        this.leaveInstantiation()
         throw new Error(
           `[modsys] runtime service factory "${name}.${step.sd.serviceTag}" must be synchronous`,
         )
       }
-      leaveInstantiation()
+      this.leaveInstantiation()
       const proxy = this.ctx.registry.registerInstance(
         name,
         step.sd.serviceTag,
@@ -581,11 +598,11 @@ export class SharedEngine {
       })
     }
 
-    setLifecycleOwner(name)
+    this.ctx.lifecycleObserve?.setOwner(name)
     try {
       syncDispatch(lcInst, 'onModLoaded', { event: 'mod:loaded', mod: def, instancedServices: instanced })
     } finally {
-      setLifecycleOwner(null)
+      this.ctx.lifecycleObserve?.setOwner(null)
     }
 
     // runtime 不得声明 proxies；如声明了，前置阶段直接报错
@@ -776,19 +793,19 @@ export class SharedEngine {
     } else {
       // 组装 options → 调用工厂（可 await）；工厂只调用一次
       const options = buildOptions(pd.dependencies, this.makeResolver(modName))
-      enterInstantiation(modName)
+      this.enterInstantiation(modName)
       let produced: unknown
       try {
         produced = pd.handler(options)
       } catch (e) {
-        leaveInstantiation()
+        this.leaveInstantiation()
         throw e
       }
       if (isThenable(produced)) {
-        leaveInstantiation()
+        this.leaveInstantiation()
         handler = await produced
       } else {
-        leaveInstantiation()
+        this.leaveInstantiation()
         handler = produced
       }
     }
@@ -823,19 +840,19 @@ export class SharedEngine {
     targetKey: string,
   ): Promise<string> {
     const options = buildOptions(pd.dependencies, this.makeResolver(modName))
-    enterInstantiation(modName)
+    this.enterInstantiation(modName)
     let produced: unknown
     try {
       produced = instantiateService(pd.serviceImpl, options)
     } catch (e) {
-      leaveInstantiation()
+      this.leaveInstantiation()
       throw e
     }
     if (isThenable(produced)) {
-      leaveInstantiation()
+      this.leaveInstantiation()
       produced = await produced
     } else {
-      leaveInstantiation()
+      this.leaveInstantiation()
     }
     if (typeof produced !== 'object' && typeof produced !== 'function') {
       throw new Error(
@@ -877,19 +894,19 @@ export class SharedEngine {
     const lc: ILifecycleDef | undefined = def.lifecycle
     if (!lc) return undefined
     const options = buildOptions(lc.dependencies, this.makeResolver(name))
-    enterInstantiation(name)
+    this.enterInstantiation(name)
     let produced: unknown
     try {
       produced = lc.service(options)
     } catch (e) {
-      leaveInstantiation()
+      this.leaveInstantiation()
       throw e
     }
     if (isThenable(produced)) {
-      leaveInstantiation()
+      this.leaveInstantiation()
       produced = await produced
     } else {
-      leaveInstantiation()
+      this.leaveInstantiation()
     }
     if (!produced || (typeof produced !== 'object' && typeof produced !== 'function')) {
       throw new Error(`[modsys] mod "${name}" lifecycle factory must produce a lifecycle service object`)
@@ -930,13 +947,13 @@ export class SharedEngine {
     // 无生命周期服务实例：没有钩子会执行用户代码，归属窗口无意义——保持原有单跳 await，
     // 不增加微任务轮次（时序敏感路径依赖固定轮次预算）
     if (!inst) return swallow ? dispatchLifecycleSwallow(inst, evt) : dispatchLifecycle(inst, evt)
-    setLifecycleOwner(name)
+    this.ctx.lifecycleObserve?.setOwner(name)
     const run = swallow ? dispatchLifecycleSwallow(inst, evt) : dispatchLifecycle(inst, evt)
     // 成败两条路径都退出归属窗口
     return run.then(
-      () => setLifecycleOwner(null),
+      () => this.ctx.lifecycleObserve?.setOwner(null),
       (e) => {
-        setLifecycleOwner(null)
+        this.ctx.lifecycleObserve?.setOwner(null)
         throw e
       },
     )
@@ -949,20 +966,20 @@ export class SharedEngine {
 
   private async instantiateStep(modName: string, step: PlannedStep): Promise<IService> {
     const options = buildOptions(step.sd.dependencies, this.makeResolver(modName))
-    enterInstantiation(modName)
+    this.enterInstantiation(modName)
     let produced: IService | Promise<IService>
     try {
       produced = instantiateService(step.sd.serviceImpl, options)
     } catch (e) {
-      leaveInstantiation()
+      this.leaveInstantiation()
       throw e
     }
     let raw: IService
     if (isThenable(produced)) {
-      leaveInstantiation()
+      this.leaveInstantiation()
       raw = await produced
     } else {
-      leaveInstantiation()
+      this.leaveInstantiation()
       raw = produced
     }
     const proxy = this.ctx.registry.registerInstance(
