@@ -138,7 +138,11 @@ describe('integration/runtime：内置 runtime Mod 的前置同步加载', () =>
     const asyncHook = makeMod({
       name: 'runtime',
       serviceDefs: [],
-      lifecycle: { onModLoading: () => Promise.resolve() },
+      lifecycle: {
+        service: () => ({
+          onModLoading: () => Promise.resolve(),
+        }),
+      },
     })
     assert.throws(() => preloadOnly(asyncHook), /hooks must be synchronous/)
   })

@@ -79,15 +79,58 @@ export interface IServiceDef<S extends IService = IService, Opts = any> {
 }
 
 /**
- * Mod 生命周期钩子：可选实现，只覆写关心的回调即可；由容器在固定时机直接调用，非 service。
- * 钩子的调用时机与抛错语义见《使用细节设计》的「生命周期钩子时序」。
+ * 生命周期钩子 ↔ 生命周期事件的契约表：与 `ModEventMap` 的 `mod:*` 事件一一对应。
+ * 供容器调度、文档与工具对齐使用（每个钩子只实现自己关心的行）。
  */
-export interface IModLifecycle {
-  onModLoading?: (mod: IMod) => void
-  onModLoaded?: (mod: IMod, instancedServices: Record<string, IInstanceService>) => void
-  onModError?: (mod: IMod, error: any) => void
-  onModUnloading?: (mod: IMod) => void
-  onModUnloaded?: (mod: IMod, instancedServices: Record<string, IInstanceService>) => void
+export interface IModLifecycleEventMap {
+  onModLoading: { event: 'mod:loading'; mod: IMod }
+  onModLoaded: { event: 'mod:loaded'; mod: IMod; instancedServices: Record<string, IInstanceService> }
+  onModError: { event: 'mod:error'; mod: IMod; error: unknown }
+  onModUnloading: { event: 'mod:unloading'; mod: IMod }
+  onModUnloaded: { event: 'mod:unloaded'; mod: IMod; instancedServices: Record<string, IInstanceService> }
+}
+
+/** 生命周期事件联合（按 event 判别） */
+export type IModLifecycleEvent = IModLifecycleEventMap[keyof IModLifecycleEventMap]
+
+/**
+ * Mod 生命周期服务：由 `IMod.lifecycle` 指定，**独立于 `serviceDefs` 之外**，
+ * 由容器在加载早期（早于任何服务实例化）创建、在固定时序调用。
+ *
+ * - 每次加载创建一个新实例（卸载 / 失败后即弃）；不注册为普通服务、不占用接口标签、不进依赖图；
+ * - 因独立于 serviceDefs：`onModLoading` 有实例可用；失败回滚只作用于 serviceDefs 服务，
+ *   生命周期实例始终存活，故 `onModError` 也可用；
+ * - 除 `onModError` 外，方法抛错一律**视为该 Mod 失败**，走既有回滚 / 失败路径；
+ *   `onModError` 抛错被容器忽略，不改变已判定的成败；
+ * - 允许异步（返回 Promise），容器会 await；runtime 前置加载场景要求同步；
+ * - 资源释放请在 `onModUnloading` / `onModUnloaded` / `onModError` 中自行完成。
+ */
+export interface IModLifecycleService {
+  /** 实例化前调用（原 onModLoading） */
+  onModLoading?(evt: IModLifecycleEventMap['onModLoading']): void | Promise<void>
+  /** 全部服务就绪后、宣告 Loaded 前调用（原 onModLoaded） */
+  onModLoaded?(evt: IModLifecycleEventMap['onModLoaded']): void | Promise<void>
+  /** 失败收尾（吞错）；实例此时仍存活（独立于 serviceDefs，不受回滚影响） */
+  onModError?(evt: IModLifecycleEventMap['onModError']): void | Promise<void>
+  /** 销毁服务实例前调用（原 onModUnloading） */
+  onModUnloading?(evt: IModLifecycleEventMap['onModUnloading']): void | Promise<void>
+  /** 全部服务销毁后、宣告 Unloaded 前调用（原 onModUnloaded） */
+  onModUnloaded?(evt: IModLifecycleEventMap['onModUnloaded']): void | Promise<void>
+}
+
+/** 生命周期服务工厂：options 由 `ILifecycleDef.dependencies` 组装；形态对齐 wrap 代理的 handler */
+export type IModLifecycleFactory<Opts = any> =
+  (options: Opts) => IModLifecycleService | Promise<IModLifecycleService>
+
+/**
+ * Mod 生命周期定义（`IMod.lifecycle`）。
+ * - `dependencies` 仅可引用**其他 Mod**的服务（interface: / mod: / sys:），不得指向本 Mod，加载期校验；
+ *   在加载早期解析一次并注入 factory 的 options，此后持有该引用（快照语义）；
+ * - `service` 每次加载时调用一次，创建本次加载专属的生命周期服务实例。
+ */
+export interface ILifecycleDef<Opts = any> {
+  dependencies?: DependencyDesc[]
+  service: IModLifecycleFactory<Opts>
 }
 
 /**
@@ -165,11 +208,11 @@ export interface IMod {
   /** 服务定义列表 */
   serviceDefs: IServiceDef[]
   /**
-   * 生命周期钩子（可选）。
-   * Mod 级元数据，非 service：由容器在固定时机直接调用，
-   * 不参与依赖注入、不可被其他服务依赖、不随 service 替换而迁移。
+   * 生命周期定义（可选）：见 `ILifecycleDef`。
+   * Mod 级行为扩展，非普通 service：由容器在固定时序调用，
+   * 不参与依赖图、不可被其他服务依赖、不随 service 替换而迁移。
    */
-  lifecycle?: IModLifecycle
+  lifecycle?: ILifecycleDef
   /**
    * 本 Mod 声明的代理（可选）：wrap=调用链包装（原拦截器）；replace=解析层替换实现。
    * 不注册 serviceInterfaceTag、不改 registry 标签归属；启停复用 loadMods / unloadMods。

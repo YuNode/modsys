@@ -74,7 +74,7 @@ export type IProxyDef<TTarget extends object = IService, Opts = any> =
 export interface IMod {
   name: string
   serviceDefs: IServiceDef[]
-  lifecycle?: IModLifecycle
+  lifecycle?: ILifecycleDef
   /** 本 Mod 声明的代理（wrap / replace）；启用 / 停用 = loadMods / unloadMods */
   proxies?: IProxyDef[]
   metadata?: Record<string, any>

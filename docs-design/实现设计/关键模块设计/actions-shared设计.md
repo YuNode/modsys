@@ -1,13 +1,13 @@
 # actions/shared 设计
 
 > 归属：[实现设计](../README.md) · 上游：[模块划分方案](../模块划分方案.md)（§3 模块清单、§6 关键协作流程）、[使用细节设计](../../接口设计/使用细节设计.md)
-> 范围：细化 `src/actions/shared/`——加载 / 卸载的共享时序引擎（`engine.ts`）、settle 扫描（`pending.ts`）、生命周期钩子调度（`lifecycle.ts`）。不涉及用例入队与 Promise 语义（`actions/load-mods` 等）、事件总线实现（`events`）、DI 解析与实例化（`runtime-support/di`）。
+> 范围：细化 `src/actions/shared/`——加载 / 卸载的共享时序引擎（`engine.ts`）、settle 扫描（`pending.ts`）、生命周期服务分发（`lifecycle.ts`）。不涉及用例入队与 Promise 语义（`actions/load-mods` 等）、事件总线实现（`events`）、DI 解析与实例化（`runtime-support/di`）。
 
 ## 1. 职责与边界
 
 - **`engine.ts`**：一次 load / unload 的完整时序骨架——入口判定、校验、实例化 / 销毁、回滚、状态落库、事件时序；由 `actions/load-mods` / `actions/unload-mods` 用例驱动。
 - **`pending.ts`**：每次任务彻底结束后的 **settle 扫描**——服务自动激活 + waiting 拦截器绑定。
-- **`lifecycle.ts`**：`IModLifecycle` 钩子的统一调度与抛错语义（抛错 = 该 Mod 失败）。
+- **`lifecycle.ts`**：生命周期服务的事件分发与抛错语义（非 error 方法抛错 = 该 Mod 失败；`onModError` 吞错）。
 - **边界**：不做入队 / 排队（`utils/queue` 由用例使用）；不直接触碰 registry 的拦截栈三元结构（经 `di.registry` 提供的方法）；一切状态写入经 `sys-state` 的 store 接口；一切广播经 `events` 的等待型 `emit`。
 
 ## 2. 文件与导出
@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | `engine.ts` | `loadBatch(mods, opts)` / `unloadBatch(mods)` | 加载 / 卸载时序骨架；内部含 `rollbackLoad` / `rollbackUnload` / `bindProxies` / `bindReplace` |
 | `pending.ts` | `settle(ctx)` | settle 扫描（服务激活 + waiting 代理重绑） |
-| `lifecycle.ts` | `callHook(mod, name, ...args)` | 钩子调用与抛错语义 |
+| `lifecycle.ts` | `dispatchLifecycle(inst, evt)` / `dispatchLifecycleSwallow` | 生命周期方法分发与抛错语义 |
 | `index.ts` | 聚合 | 仅供 `actions/*` 包内引用 |
 
 均为包内相对引用，不经 `src/index.ts` 导出。
@@ -41,11 +41,12 @@ interface BatchResult {
 | ① | 入口判定 | `graph` 逐依赖判定目标是否存活 / 可解析；**任一未满足**：对每个 `serviceDef` 调 `store.markServicePending(mod, tag, missing)` → emit `mod:pending`（`missing` 形如 `<mod>.<tag>` 或接口标签）→ 本 Mod 结束（不算失败） |
 | ② | 置 `Loading` + 校验 | `store.beginServiceLoad`（逐服务 `loading`）；`di.dependency` 解析三种引用并组装 options 描述；`graph` 拓扑排序 + 环检测；`registry.checkConflict` 预检标签冲突（先于实例化） |
 | ③ | emit `mod:loading` | 等待型，listener 执行完毕才继续 |
-| ④ | `onModLoading(mod)` | 抛错 → 失败路径 |
+| ③′ | 创建生命周期服务实例（解析 `lifecycle.dependencies` → 调 `service` 工厂，可 await） | 抛错 → 失败路径 |
+| ④ | `onModLoading({ event:'mod:loading', mod })` | 抛错 → 失败路径 |
 | ⑤ | 逐服务实例化 | 按拓扑序（并列者按 `serviceDefs` 声明序）：`di.instantiator` 组装并实例化（构造器同步 / 工厂 await）；成功后**立即** `registry.tryOccupy(tag, owner)` + `store.markServiceLoaded(mod, tag, instance)` |
 | ⑥ | 汇总实例记录 | 供 ⑦⑧ payload 使用 |
 | ⑦ | 逐个 emit `service:loaded` | 每实例一次 |
-| ⑧ | `onModLoaded(mod, instancedServices)` | 抛错 → 失败路径 |
+| ⑧ | `onModLoaded({ event:'mod:loaded', mod, instancedServices })` | 抛错 → 失败路径 |
 | ⑧′ | **代理绑定** | `bindProxies(def)`：wrap 压栈、replace 登记声明表（见 §7）；任一步失败 → 失败路径 |
 | ⑨ | 写 `Loaded` + emit `mod:loaded` | store 聚合并写回（服务全 `Loaded` 且代理 `active`/`waiting`） |
 | ⑩ | — | settle 扫描不在引擎内；由用例在本任务结束后统一调用一次（见 §6） |
@@ -64,11 +65,12 @@ async function loadBatch(mods, opts): Promise<BatchResult> {
       if (missing.length) { /* ① markServicePending + emit mod:pending */ continue }
       const plan = planServices(def)                     // ②
       emitSync('mod:loading', { modName: def.name, mod: def, timestamp: now() })
-      await callHook(def, 'onModLoading', def)
+      await createLifecycle(def, name)                              // ③′
+      await dispatchLifecycle(lifecycleOf(name), { event: 'mod:loading', mod: def })
       for (const step of plan.order) { /* ⑤ */ }
       const instanced = collectInstances(def.name)
       emitEach('service:loaded', ...)
-      await callHook(def, 'onModLoaded', def, instanced)
+      await dispatchLifecycle(lifecycleOf(name), { event: 'mod:loaded', mod: def, instancedServices: instanced })
       await bindProxies(def)                              // ⑧′
       store.markModLoaded(def.name)                      // ⑨（聚合由 store 重算）
       emitSync('mod:loaded', { mod: def, instancedServices: instanced, timestamp: now() })
@@ -87,11 +89,11 @@ async function loadBatch(mods, opts): Promise<BatchResult> {
 
 ## 4. 失败与回滚 rollbackLoad
 
-任一环节失败（校验 / 钩子 / 实例化 / 拦截器绑定）后按固定顺序收尾，**不留半个 Mod**：
+任一环节失败（校验 / 生命周期方法 / 实例化 / 拦截器绑定）后按固定顺序收尾，**不留半个 Mod**：
 
 1. 逆序遍历本 Mod 已登记服务：`registry.release(tag)` → `store.markServiceUnloaded(mod, tag)` → emit `service:unloaded`（每实例一次）；
 2. 失败服务（`loading` 中失败的那个）→ `store.markServiceError(mod, tag, error)`；
-3. `callHook(def, 'onModError', def, error)`——其自身抛错被忽略，不改变结论；
+3. `dispatchLifecycleSwallow(lifecycleOf(name), { event:'mod:error', mod:def, error })`（生命周期实例独立于 serviceDefs，回滚不影响其存活）→ 清除实例引用；其自身抛错被忽略，不改变结论；
 4. Mod 聚合写回 `Error`（store 自动重算）；
 5. emit `mod:error`；
 6. fail-fast：`res.aborted` 记录未尝试的 Mod（它们保持 `Unloaded`、无任何事件），终态汇总由用例 / `runSys` 负责。
@@ -108,9 +110,9 @@ async function loadBatch(mods, opts): Promise<BatchResult> {
 | ② | 依赖闭包扫描 | `graph.dependentsClosure(tags)`（被依赖边）+ `registry` 接口引用反查，收集全部直接 / 间接依赖者 → 逐服务 `store.markServiceCascaded(mod, tag, missing)`（保留实例、`active=false`）+ `registry.release(tag)`；**按 Mod 去重** emit `mod:pending` |
 | ③ | emit `mod:unloading` | 等待型 |
 | ③′ | **代理解绑** | 遍历本 Mod 代理记录：wrap 弹栈、replace 移除声明（`registry.popReplace`）；随后 emit `proxy:unbound` |
-| ④ | `onModUnloading(mod)` | 抛错 → 失败路径 |
+| ④ | `onModUnloading({ event:'mod:unloading', mod })` | 抛错 → 失败路径 |
 | ⑤ | 逆序销毁实例 | `store.dropServiceInstance(mod, tag)` + `registry.release(tag)` + emit `service:unloaded` |
-| ⑥ | `onModUnloaded(mod, instancedServices)` | — |
+| ⑥ | `onModUnloaded({ event:'mod:unloaded', mod, instancedServices })` | 抛错 → 失败路径 |
 | ⑦ | 写 `Unloaded` + emit `mod:unloaded` | store 聚合（服务全 `Unloaded`；无存活服务为 `Unloaded`） |
 | ⑧ | — | settle 扫描由用例统一调用（同加载侧） |
 

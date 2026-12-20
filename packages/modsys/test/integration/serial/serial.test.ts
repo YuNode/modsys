@@ -61,7 +61,13 @@ describe('integration/serial：完全串行（同 API 并发入队）', () => {
     const victim = makeMod({
       name: 'victim',
       serviceDefs: [makeServiceDef({ serviceTag: 's', serviceImpl: EchoService })],
-      lifecycle: { onModUnloading: () => order.push('victim:unloading') },
+      lifecycle: {
+  service: () => ({
+    onModUnloading: () => {
+      order.push('victim:unloading')
+    },
+  }),
+},
     })
     await h.loadMods([victim])
 
@@ -139,7 +145,11 @@ describe('integration/serial：重复调用的幂等语义', () => {
     const mod = makeMod({
       name: 'm',
       serviceDefs: [makeServiceDef({ serviceTag: 's', serviceImpl: EchoService })],
-      lifecycle: { onModUnloading: () => gate.promise },
+      lifecycle: {
+  service: () => ({
+    onModUnloading: () => gate.promise.then(() => undefined),
+  }),
+},
     })
     await h.loadMods([mod])
 
@@ -240,10 +250,12 @@ describe('integration/serial：任务边界与事件回调排队', () => {
       name: 'm1',
       serviceDefs: [makeServiceDef({ serviceTag: 's', serviceImpl: EchoService })],
       lifecycle: {
-        onModLoaded: () => {
-          order.push('m1:onModLoaded')
-          pending = h.loadMods([m2]).then(() => order.push('m2:done'))
-        },
+        service: () => ({
+          onModLoaded: () => {
+            order.push('m1:onModLoaded')
+            pending = h.loadMods([m2]).then(() => order.push('m2:done'))
+          },
+        }),
       },
     })
 

@@ -6,7 +6,7 @@
  * - 每次写入 = 迁移校验 → 应用变更 → 重算所属 Mod 聚合，一次完成（基于完全串行假设，无锁）。
  */
 
-import type { IMod, IService, ModStatus, ProxyMode } from '../types.js'
+import type { IMod, IModLifecycleService, IService, ModStatus, ProxyMode } from '../types.js'
 import { ModStatus as MS } from '../types.js'
 import { normalizeProxies, type NormalizedProxyDef } from '../runtime-support/aop/proxy.js'
 import { aggregate, assertTransition, canTransition, type ProxyState } from './state-machine.js'
@@ -50,6 +50,11 @@ export interface ModRecord {
   proxyRecords: Map<string, ProxyRecord> // key = proxyKeyOf(target, method, seq)
   /** 钩子失败等 Mod 级失败的强制标记；重新加载开始时清除 */
   forcedError?: unknown
+  /**
+   * 生命周期服务实例（独立于 serviceDefs，由引擎在加载早期创建、卸载 / 失败后清除）。
+   * 仅持有引用，不注册为服务、不参与聚合。
+   */
+  lifecycleInstance?: IModLifecycleService
   /**
    * 本 Mod 最近一次生效的显式入参（《配置设计》sys:args 源）。
    * 未显式传入过入参时为 undefined（解析时按空对象处理）。
@@ -351,6 +356,22 @@ export class SysStateStore {
     const rec = this.requireMod(modName)
     rec.proxyRecords.clear()
     this.recompute(rec)
+  }
+
+  /** 写入生命周期服务实例（引擎加载早期创建后登记） */
+  setLifecycleInstance(modName: string, inst: IModLifecycleService): void {
+    const rec = this.requireMod(modName)
+    rec.lifecycleInstance = inst
+  }
+
+  getLifecycleInstance(modName: string): IModLifecycleService | undefined {
+    return this.mods.get(modName)?.lifecycleInstance
+  }
+
+  /** 清除生命周期服务实例（失败 / 卸载收尾后；实例即弃，资源由钩子自行释放） */
+  clearLifecycleInstance(modName: string): void {
+    const rec = this.mods.get(modName)
+    if (rec) rec.lifecycleInstance = undefined
   }
 
   /** Mod 级失败（钩子抛错等）：强制聚合为 error，直至下次 beginServiceLoad 清除 */

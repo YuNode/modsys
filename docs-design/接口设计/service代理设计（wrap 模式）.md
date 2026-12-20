@@ -99,7 +99,7 @@ export interface IMod {
   name: string
   /** 允许为空数组：纯切面 Mod 只声明 proxies */
   serviceDefs: IServiceDef[]
-  lifecycle?: IModLifecycle
+  lifecycle?: ILifecycleDef
   /** 本 Mod 声明的代理（wrap / replace；可选） */
   proxies?: IProxyDef[]
   metadata?: Record<string, any>
@@ -153,7 +153,7 @@ export interface IMod {
 
 以下规则与《使用细节设计》的既有契约对齐，编号续用其风格：
 
-1. **绑定时机（加载侧）**：切面 Mod 的拦截器绑定位于 `onModLoaded` 之后、广播 `mod:loaded` 之前——保证外部观察到 `mod:loaded` 时，切面影响已全部生效（终态即契约）。绑定失败（格式 / 方法校验）按「钩子抛错 = 该 Mod 失败」处理：解绑本次已绑定项 → `onModError` → 转 `Error` → `mod:error`，不留半个切面。
+1. **绑定时机（加载侧）**：切面 Mod 的拦截器绑定位于 `onModLoaded` 之后、广播 `mod:loaded` 之前——保证外部观察到 `mod:loaded` 时，切面影响已全部生效（终态即契约）。绑定失败（格式 / 方法校验）按「生命周期方法抛错 = 该 Mod 失败」处理：解绑本次已绑定项 → `onModError` → 转 `Error` → `mod:error`，不留半个切面。
 2. **解绑时机（卸载侧）**：位于广播 `mod:unloading` 之后、`onModUnloading` 之前——先公告，再让行为失效，最后走既有卸载时序。与加载侧对偶：`bound ↔ unbound`。
 3. **waiting 与自动绑定**：目标尚未加载、**或该拦截器的 `dependencies` 尚未全部满足**时，拦截器进入 `waiting`（对齐 `Pending` 哲学，**不算失败**）；每次 load / unload 完成时的 settle 扫描顺带检查 waiting 代理，条件满足即绑定并广播 `proxy:bound`。绑定时依次执行：解析 `dependencies` → 组装 `options` → 调用 `handler` 工厂（可 `await`）；任一步失败归属声明方 Mod，走失败路径。目标被卸而重绑时，已实例化的 handler 复用，仅更换包装对象。
 4. **Mod 状态聚合扩展**：Mod 的 `Loaded` 要求「全部 service `Loaded`（或无可加载服务）**且**全部拦截器 `active` / `waiting`」。纯切面 Mod（`serviceDefs: []`）据此判定，避免无服务 Mod 永远停在 `Unloaded`。

@@ -11,7 +11,10 @@ import type {
   DependencyDesc,
   IEventService,
   IInstanceService,
+  ILifecycleDef,
   IMod,
+  IModLifecycleEvent,
+  IModLifecycleService,
   IService,
   IServiceDef,
   ModErrorEntry,
@@ -27,7 +30,7 @@ import { dependentsClosure, topoSortLocal, type GraphServiceNode } from '../../r
 import { parseProxyTarget } from '../../runtime-support/aop/service-proxy.js'
 import type { NormalizedProxyDef } from '../../runtime-support/aop/proxy.js'
 import { SysStateStore, proxyKeyOf, type ModRecord } from '../../sys-state/store.js'
-import { callModErrorHook, callModHook } from './lifecycle.js'
+import { dispatchLifecycle, dispatchLifecycleSwallow } from './lifecycle.js'
 import { now } from '../../utils/clock.js'
 import { makeErrorEntry } from '../../utils/errors.js'
 import type { SerialQueue } from '../../utils/queue.js'
@@ -152,7 +155,11 @@ export class SharedEngine {
       if (explicitArgs !== undefined) this.ctx.store.setModArgs(name, explicitArgs)
 
       // ① 入口判定：外部依赖未满足 → Pending（不算失败、不触发钩子、不占标签）
-      const missing = this.collectMissingDeps(def.serviceDefs.flatMap((sd) => sd.dependencies ?? []))
+      // 生命周期服务的依赖同属「本 Mod 的外部依赖」，一并参与判定
+      const missing = this.collectMissingDeps([
+        ...def.serviceDefs.flatMap((sd) => sd.dependencies ?? []),
+        ...(def.lifecycle?.dependencies ?? []),
+      ])
       if (missing.length > 0) {
         for (const sd of def.serviceDefs) this.ctx.store.markServicePending(name, sd.serviceTag, missing)
         // settle 重试不重复广播：只有入口判定（首次转 Pending）才发 mod:pending
@@ -169,8 +176,11 @@ export class SharedEngine {
       // ③ 广播 mod:loading（等待型）
       await this.emit('mod:loading', { modName: name, mod: def, timestamp: now() })
 
+      // ③′ 创建生命周期服务实例（独立于 serviceDefs；早于任何服务实例化）
+      await this.createLifecycle(def, name)
+
       // ④ onModLoading（抛错 = 该 Mod 失败）
-      await callModHook(def, 'onModLoading', def)
+      await dispatchLifecycle(this.lifecycleOf(name), { event: 'mod:loading', mod: def })
 
       // ⑤ 逐服务实例化并即时登记（按拓扑序）
       const instanced: Record<string, IInstanceService> = {}
@@ -191,8 +201,12 @@ export class SharedEngine {
         })
       }
 
-      // ⑧ onModLoaded
-      await callModHook(def, 'onModLoaded', def, instanced)
+      // ⑧ onModLoaded（抛错 = 该 Mod 失败）
+      await dispatchLifecycle(this.lifecycleOf(name), {
+        event: 'mod:loaded',
+        mod: def,
+        instancedServices: instanced,
+      })
 
       // ⑧′ 代理绑定（wrap / replace；失败按「钩子抛错 = 该 Mod 失败」处理）
       await this.bindProxies(def)
@@ -224,7 +238,9 @@ export class SharedEngine {
       const hasError = [...rec.services.values()].some((s) => s.state === MS.Error)
       if (!hasError) this.ctx.store.markModError(name, error)
     }
-    await callModErrorHook(def, error)
+    // 生命周期实例独立于 serviceDefs，回滚不影响其存活 → onModError 稳定可调用（吞错）
+    await dispatchLifecycleSwallow(this.lifecycleOf(name), { event: 'mod:error', mod: def, error })
+    this.ctx.store.clearLifecycleInstance(name)
     await this.emit('mod:error', { modName: name, mod: def, error, timestamp: now() })
   }
 
@@ -322,19 +338,23 @@ export class SharedEngine {
     }
 
     // ④ onModUnloading（抛错 → 失败路径）
-    await callModHook(def, 'onModUnloading', def)
+    await dispatchLifecycle(this.lifecycleOf(name), { event: 'mod:unloading', mod: def })
 
     // ⑤ 逆序销毁实例（各广播一次 service:unloaded）
     for (const tag of [...aliveTags].reverse()) {
       await this.destroyServiceInstance(name, tag)
     }
 
-    // ⑥ onModUnloaded
+    // ⑥ onModUnloaded（抛错 → 失败路径）
     const instanced: Record<string, IInstanceService> = {}
     for (const [tag, svc] of instanceSnapshot) {
       instanced[tag] = { serviceTag: tag, service: svc }
     }
-    await callModHook(def, 'onModUnloaded', def, instanced)
+    await dispatchLifecycle(this.lifecycleOf(name), {
+      event: 'mod:unloaded',
+      mod: def,
+      instancedServices: instanced,
+    })
 
     // ⑦ 服务全 Unloaded → 聚合 Unloaded，彻底移除记录
     this.ctx.store.unregisterMod(name)
@@ -363,7 +383,8 @@ export class SharedEngine {
     }
     // 依赖者恢复：仍 Pending 且依赖重新满足者自动激活
     const act = await this.activatePendingMods()
-    await callModErrorHook(def, error)
+    await dispatchLifecycleSwallow(this.lifecycleOf(name), { event: 'mod:error', mod: def, error })
+    this.ctx.store.clearLifecycleInstance(name)
     if (!recoverable || (rec && [...rec.services.values()].some((s) => s.state === MS.Error))) {
       this.ctx.store.markModError(name, error)
     }
@@ -410,7 +431,10 @@ export class SharedEngine {
     const hasPending = [...rec.services.values()].some((s) => s.state === MS.Pending)
     if (!hasPending) return 'loaded'
     // 依赖仍未满足：保留级联 Pending 旧实例，等待供给方上线后再「先销毁、后重建」
-    const missing = this.collectMissingDeps(rec.def.serviceDefs.flatMap((sd) => sd.dependencies ?? []))
+    const missing = this.collectMissingDeps([
+      ...rec.def.serviceDefs.flatMap((sd) => sd.dependencies ?? []),
+      ...(rec.def.lifecycle?.dependencies ?? []),
+    ])
     if (missing.length > 0) {
       for (const svc of rec.services.values()) {
         if (svc.state === MS.Pending) this.ctx.store.markServicePending(rec.name, svc.serviceTag, missing)
@@ -472,14 +496,21 @@ export class SharedEngine {
       const r = this.ctx.bus.emit(event, payload)
       if (r) throw new Error('[modsys] runtime preflight requires synchronous event listeners')
     }
-    const syncHook = (fn: ((...a: any[]) => unknown) | undefined, ...args: any[]): void => {
+    /** runtime 前置加载要求生命周期方法同步（内置、无 I/O） */
+    const syncDispatch = (
+      inst: IModLifecycleService | undefined,
+      method: 'onModLoading' | 'onModLoaded',
+      evt: IModLifecycleEvent,
+    ): void => {
+      const fn = inst?.[method] as ((e: IModLifecycleEvent) => unknown) | undefined
       if (!fn) return
-      const r = fn(...args)
+      const r = fn.call(inst, evt)
       if (isThenable(r)) throw new Error('[modsys] runtime lifecycle hooks must be synchronous')
     }
 
     syncEmit('mod:loading', { modName: name, mod: def, timestamp: now() })
-    syncHook(def.lifecycle?.onModLoading, def)
+    const lcInst = this.createLifecycleSync(def, name)
+    syncDispatch(lcInst, 'onModLoading', { event: 'mod:loading', mod: def })
 
     const instanced: Record<string, IInstanceService> = {}
     for (const step of plan) {
@@ -522,7 +553,7 @@ export class SharedEngine {
       })
     }
 
-    syncHook(def.lifecycle?.onModLoaded, def, instanced)
+    syncDispatch(lcInst, 'onModLoaded', { event: 'mod:loaded', mod: def, instancedServices: instanced })
 
     // runtime 不得声明 proxies；如声明了，前置阶段直接报错
     if ((def.proxies?.length ?? 0) > 0) {
@@ -537,6 +568,20 @@ export class SharedEngine {
   private validateModShape(def: IMod): void {
     for (const sd of def.serviceDefs) {
       for (const desc of sd.dependencies ?? []) parseDependency(desc)
+    }
+    // 生命周期服务（可选）：service 必须为工厂；dependencies 不得指向本 Mod 自身的服务
+    if (def.lifecycle) {
+      if (typeof def.lifecycle.service !== 'function') {
+        throw new Error(`[modsys] mod "${def.name}" lifecycle.service must be a factory function`)
+      }
+      for (const desc of def.lifecycle.dependencies ?? []) {
+        const p = parseDependency(desc)
+        if (p.kind === 'local' || (p.kind === 'mod' && p.modName === def.name)) {
+          throw new Error(
+            `[modsys] mod "${def.name}" lifecycle dependencies must not reference its own services: "${desc}"`,
+          )
+        }
+      }
     }
     for (const pd of this.ctx.store.getMod(def.name)?.proxies ?? []) {
       parseProxyTarget(pd.target)
@@ -790,6 +835,57 @@ export class SharedEngine {
   }
 
   /* ============================== 内部：实例化与销毁 ============================== */
+
+  /**
+   * 创建生命周期服务实例（③′，早于任何 serviceDefs 实例化）。
+   * options 由 `lifecycle.dependencies` 组装；factory 抛错 / 产物非法 = 该 Mod 失败。
+   */
+  private async createLifecycle(def: IMod, name: string): Promise<IModLifecycleService | undefined> {
+    const lc: ILifecycleDef | undefined = def.lifecycle
+    if (!lc) return undefined
+    const options = buildOptions(lc.dependencies, this.makeResolver(name))
+    enterInstantiation(name)
+    let produced: unknown
+    try {
+      produced = lc.service(options)
+    } catch (e) {
+      leaveInstantiation()
+      throw e
+    }
+    if (isThenable(produced)) {
+      leaveInstantiation()
+      produced = await produced
+    } else {
+      leaveInstantiation()
+    }
+    if (!produced || (typeof produced !== 'object' && typeof produced !== 'function')) {
+      throw new Error(`[modsys] mod "${name}" lifecycle factory must produce a lifecycle service object`)
+    }
+    const inst = produced as IModLifecycleService
+    this.ctx.store.setLifecycleInstance(name, inst)
+    return inst
+  }
+
+  /** 同步版（runtime 前置加载）：factory 与产物均须同步，否则 throw */
+  private createLifecycleSync(def: IMod, name: string): IModLifecycleService | undefined {
+    const lc: ILifecycleDef | undefined = def.lifecycle
+    if (!lc) return undefined
+    const options = buildOptions(lc.dependencies, this.makeResolver(name))
+    const produced = lc.service(options)
+    if (isThenable(produced)) {
+      throw new Error(`[modsys] runtime lifecycle factory for mod "${name}" must be synchronous`)
+    }
+    if (!produced || (typeof produced !== 'object' && typeof produced !== 'function')) {
+      throw new Error(`[modsys] mod "${name}" lifecycle factory must produce a lifecycle service object`)
+    }
+    const inst = produced as IModLifecycleService
+    this.ctx.store.setLifecycleInstance(name, inst)
+    return inst
+  }
+
+  private lifecycleOf(name: string): IModLifecycleService | undefined {
+    return this.ctx.store.getLifecycleInstance(name)
+  }
 
   private async instantiateStep(modName: string, step: PlannedStep): Promise<IService> {
     const options = buildOptions(step.sd.dependencies, this.makeResolver(modName))

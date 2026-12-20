@@ -214,7 +214,13 @@ describe('integration/load：fail-fast 与部分成功回滚', () => {
     const loadingThrow = makeMod({
       name: 'hook-loading',
       serviceDefs: [makeServiceDef({ serviceTag: 's', serviceImpl: EchoService })],
-      lifecycle: { onModLoading: () => { throw new Error('hook') } },
+      lifecycle: {
+        service: () => ({
+          onModLoading: () => {
+            throw new Error('hook')
+          },
+        }),
+      },
     })
     let payload = await h.loadMods([loadingThrow]).then(() => null, (e) => e)
     assert.equal(payload.errors[0].modName, 'hook-loading')
@@ -224,7 +230,13 @@ describe('integration/load：fail-fast 与部分成功回滚', () => {
     const loadedThrow = makeMod({
       name: 'hook-loaded',
       serviceDefs: [makeServiceDef({ serviceTag: 's', serviceImpl: EchoService })],
-      lifecycle: { onModLoaded: () => { throw new Error('hook') } },
+      lifecycle: {
+        service: () => ({
+          onModLoaded: () => {
+            throw new Error('hook')
+          },
+        }),
+      },
     })
     payload = await h2.loadMods([loadedThrow]).then(() => null, (e) => e)
     assert.equal(payload.errors[0].modName, 'hook-loaded')
@@ -404,9 +416,11 @@ describe('integration/load：死锁检测与失败语义边界', () => {
       name: 'bad',
       serviceDefs: [makeServiceDef({ serviceTag: 's', serviceImpl: ThrowingService })],
       lifecycle: {
-        onModError: () => {
-          throw new Error('hook boom')
-        },
+        service: () => ({
+          onModError: () => {
+            throw new Error('hook boom')
+          },
+        }),
       },
     })
     const payload = await h.loadMods([bad]).then(() => null, (e) => e)

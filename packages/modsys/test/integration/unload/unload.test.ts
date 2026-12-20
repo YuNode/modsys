@@ -41,6 +41,8 @@ describe('integration/unload：时序契约（①-⑧）', () => {
   it('mod:unloading 早于销毁；逆序销毁；钩子与事件交错顺序固定', async () => {
     const h = createHarness()
     const marks: string[] = []
+    // 生命周期服务实例在加载时创建，故用「延迟 recorder」在卸载期写入标记
+    let recorder!: Recorder
     const mod = makeMod({
       name: 'm',
       serviceDefs: [
@@ -48,24 +50,21 @@ describe('integration/unload：时序契约（①-⑧）', () => {
         makeServiceDef({ serviceTag: 's2', serviceImpl: EchoService }),
       ],
       lifecycle: {
-        onModUnloading: () => marks.push('onModUnloading'),
-        onModUnloaded: () => marks.push('onModUnloaded'),
+        service: () => ({
+          onModUnloading: () => {
+            marks.push('onModUnloading')
+            recorder?.mark('onModUnloading')
+          },
+          onModUnloaded: () => {
+            marks.push('onModUnloaded')
+            recorder?.mark('onModUnloaded')
+          },
+        }),
       },
     })
     await h.loadMods([mod])
 
-    const recorder = recordEvents(h.bus)
-    // 让钩子标记进入同一时间线
-    const origUnload = mod.lifecycle!.onModUnloading!
-    mod.lifecycle!.onModUnloading = (m) => {
-      recorder.mark('onModUnloading')
-      origUnload(m)
-    }
-    const origUnloaded = mod.lifecycle!.onModUnloaded!
-    mod.lifecycle!.onModUnloaded = (m, i) => {
-      recorder.mark('onModUnloaded')
-      origUnloaded(m, i)
-    }
+    recorder = recordEvents(h.bus)
 
     const outcome = await h.unloadMods([mod])
     assert.deepEqual(outcome.succeeded, ['m'])
@@ -217,25 +216,24 @@ describe('integration/unload：失败回滚与 runtime 保护', () => {
   it('卸载失败回滚：服务恢复供给、无 mod:unloaded、计入 errors', async () => {
     const h = createHarness()
     let thrown = false
+    let recorder!: Recorder
     const mod = makeMod({
       name: 'fragile',
       serviceDefs: [makeServiceDef({ serviceTag: 's', serviceImpl: EchoService })],
+      lifecycle: {
+        service: () => ({
+          onModUnloading: () => {
+            recorder?.mark('onModUnloading')
+            thrown = true
+            throw new Error('unload boom')
+          },
+        }),
+      },
     })
     await h.loadMods([mod])
 
-    const recorder = recordEvents(h.bus)
-    const badDef = makeMod({
-      name: 'fragile',
-      serviceDefs: [makeServiceDef({ serviceTag: 's', serviceImpl: EchoService })],
-      lifecycle: {
-        onModUnloading: () => {
-          recorder.mark('onModUnloading')
-          thrown = true
-          throw new Error('unload boom')
-        },
-      },
-    })
-    const payload = await h.unloadMods([badDef]).then(
+    recorder = recordEvents(h.bus)
+    const payload = await h.unloadMods([mod]).then(
       () => null,
       (e) => e,
     )
@@ -259,11 +257,13 @@ describe('integration/unload：失败回滚与 runtime 保护', () => {
       name: 'late-fail',
       serviceDefs: [makeServiceDef({ serviceTag: 's', serviceImpl: EchoService })],
       lifecycle: {
-        onModUnloading: () => recorder.mark('onModUnloading'),
-        onModUnloaded: () => {
-          recorder.mark('onModUnloaded')
-          throw new Error('late boom')
-        },
+        service: () => ({
+          onModUnloading: () => recorder.mark('onModUnloading'),
+          onModUnloaded: () => {
+            recorder.mark('onModUnloaded')
+            throw new Error('late boom')
+          },
+        }),
       },
     })
     await h.loadMods([mod])

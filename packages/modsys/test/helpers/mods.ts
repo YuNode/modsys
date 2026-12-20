@@ -1,12 +1,5 @@
 /** 通用夹具：服务定义 / Mod / 切面 / 失败注入 / 钩子记录。 */
-import type {
-  IInstanceService,
-  IMod,
-  IModLifecycle,
-  IProxyDef,
-  IService,
-  IServiceDef,
-} from '../../src/types.js'
+import type { ILifecycleDef, IMod, IProxyDef, IService, IServiceDef } from '../../src/types.js'
 
 export function makeServiceDef(init: Partial<IServiceDef> & { serviceTag: string }): IServiceDef {
   return {
@@ -48,12 +41,14 @@ export function makeAsyncFactory<T extends IService>(
 }
 
 /** 把生命周期钩子调用记入时间线（与事件交错断言必需） */
-export function recordingLifecycle(recorder: (name: string) => void): IModLifecycle {
+export function recordingLifecycle(recorder: (name: string) => void): ILifecycleDef {
   return {
-    onModLoading: () => recorder('onModLoading'),
-    onModLoaded: (_mod: IMod, _instanced: Record<string, IInstanceService>) => recorder('onModLoaded'),
-    onModError: () => recorder('onModError'),
-    onModUnloading: () => recorder('onModUnloading'),
-    onModUnloaded: () => recorder('onModUnloaded'),
+    service: () => ({
+      onModLoading: () => recorder('onModLoading'),
+      onModLoaded: () => recorder('onModLoaded'),
+      onModError: () => recorder('onModError'),
+      onModUnloading: () => recorder('onModUnloading'),
+      onModUnloaded: () => recorder('onModUnloaded'),
+    }),
   }
 }
