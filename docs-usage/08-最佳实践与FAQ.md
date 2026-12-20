@@ -42,7 +42,7 @@ class Good {
 
 ### 2. 没有观测 Mod，成败静默
 
-`runSys` 返回 `void`、也不向调用方抛错。要么有一个 service 注入 `IEventService` 监听 `sys:ready` / `sys:error`，要么整批成败对宿主完全不可见。且观测 Mod 必须排在可能失败的 Mod **之前**（fail-fast 会先中止它）。标准观测 Mod 见[启动与感知成败](./03-启动与感知成败.md)。
+`runSys` 返回 `void`、也不向调用方抛错。要么有已加载 Mod 注入 `IEventService` 监听 `sys:ready` / `sys:error`（service 构造器 / 工厂，或 `IMod.lifecycle` 工厂），要么整批成败对宿主完全不可见。且观测 Mod 必须排在可能失败的 Mod **之前**（fail-fast 会先中止它）。标准观测 Mod 见[启动与感知成败](./03-启动与感知成败.md)。
 
 ### 3. 对 Pending 服务的旧引用调用
 
